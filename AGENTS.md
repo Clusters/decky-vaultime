@@ -11,15 +11,15 @@ headless tracker and showing what it counts in the Quick Access Menu (QAM).
   ships no plugin of its own).
 - Repo: https://github.com/Clusters/decky-vaultime
 
-## State of play (Dec 15, 2026)
+## State of play (Dec 17, 2026)
 
-- Vaultime 0.8.0 released Dec 14, 2026. 0.9 is NOT released yet, but its
-  Game Mode support is already on Vaultime `main` (Unreleased changelog):
+- Vaultime 0.9.0 released Dec 17, 2026 — Game Mode support shipped:
   `--game-mode`, gamescope in-front detection, status socket,
-  `launch.json`, exit codes 10–14. `main` was being actively
-  committed that day — re-check the contract before building against it.
-- Contract docs (on Vaultime `main`, not yet on the website):
-  `docs/site/docs/steam-deck.md` and `docs/site/docs/game-mode-plugins.md`.
+  `launch.json`, exit codes 10–15. The contract is final and was verified
+  against the 0.9.0 code; build against it.
+- Contract docs (live on the website):
+  https://vaultime.org/docs/steam-deck/ and
+  https://vaultime.org/docs/game-mode-plugins/
 
 ## Hard rules
 
@@ -33,39 +33,19 @@ headless tracker and showing what it counts in the Quick Access Menu (QAM).
 - `plugin.json` must NOT use the `root` flag. Vaultime runs as the
   player (`deck`) account, and a root backend would start whatever
   `launch.json` names as root.
+- The plugin only starts what `launch.json` names; it never bundles or
+  updates Vaultime, and it has no configuration surface for Vaultime — the
+  status socket is read-only, and settings stay in Desktop Mode.
 
-## Vaultime Game Mode contract (0.9, v1)
+## Vaultime Game Mode contract
 
-- Start — as a transient unit of the player's systemd user manager:
+The contract lives outside this file — do not duplicate its details here:
 
-  ```sh
-  systemd-run --user --unit=vaultime-game-mode --collect --wait \
-    -p PartOf=graphical-session.target -p KillMode=mixed \
-    --setenv=DISPLAY=:0 \
-    -- "$path_from_launch_json" --game-mode
-  ```
-
-  - `<path>` + version: `~/.local/share/com.vaultime.app/launch.json`
-    (written whole by every Desktop-Mode start of Vaultime 0.9+; without it,
-    ask the player to open Vaultime in Desktop Mode once).
-  - Decky backends drop to the player account without the root flag, but get
-    no `XDG_RUNTIME_DIR` / `DBUS_SESSION_BUS_ADDRESS` — set both:
-    `/run/user/<uid>` and `unix:path=/run/user/<uid>/bus`.
-  - `DISPLAY` = gamescope's first Xwayland, as named in
-    `$XDG_RUNTIME_DIR/gamescope-environment`. Vaultime refuses other displays.
-  - Keep `APPIMAGE_EXTRACT_AND_RUN` out of the unit.
-- Status — Unix socket `$XDG_RUNTIME_DIR/vaultime/game-mode.sock`, one JSON
-  line in, one out: `{"v":1,"ask":"status"}` → `version`, `running`
-  (title, runtime_ms, active_ms, idle_ms), `played_today_ms`,
-  `played_recent_ms`, `recent_days`, `key_waits`. Requests ≤35 bytes;
-  2 s timeout; read-only; show the numbers as they come.
-- Stop — `systemctl --user stop vaultime-game-mode` (SIGTERM = clean quit:
-  closes sessions, backs up; second SIGTERM = immediate). Vaultime also ends
-  by itself once gamescope does.
-- Failed starts exit 10–14 (10 no data folder, 11 db won't open, 12 no
-  session bus, 13 another Vaultime runs, 14 DISPLAY not gamescope's); reason
-  on stderr, kept in `journalctl --user -u vaultime-game-mode` — show it
-  in the panel.
+- Plugin-author docs (the whole contract, per Vaultime):
+  https://vaultime.org/docs/game-mode-plugins/
+- The verified contract details, hard-rule rationale, Decky precedents and
+  the work breakdown are kept in private notes, not in this public repo —
+  see `AGENTS.local.md` for the local pointers.
 
 ## Layout (Decky plugin)
 
@@ -80,15 +60,12 @@ headless tracker and showing what it counts in the Quick Access Menu (QAM).
 ## Testing
 
 - Target device: any Steam Deck running SteamOS 3.9.x.
-- Prereq on the Deck: Vaultime opened once in Desktop Mode (data folder +
-  launch.json), ~300 MB free for the AppImage self-copy.
+- The plugin must install and run WITHOUT Vaultime deployed (the panel then
+  shows the setup steps); for counting, the player opens Vaultime once in
+  Desktop Mode (data folder + launch.json). Preflight disk check:
+  data-folder filesystem free ≥ AppImage size + 500 MB spare — a too-full
+  disk only degrades to running from the mount (warn, don't block).
 - Lifecycle cases to cover: QAM open/close, game start/quit, suspend/resume,
   Desktop↔Game Mode switch, Decky restart (orphaned tracker), Remote Play
   both directions (streamed game must NOT count on the Deck), sync to other
   devices.
-
-## Status
-
-- Planning/setup done Dec 15, 2026. Next: confirm contract finality +
-  possible test build with @schwimmbeck in discussion #87; Deck environment
-  checks; plugin skeleton.
