@@ -1,0 +1,20 @@
+{
+  "name": "decky-vaultime",
+  "author": "Clusters",
+  "version": "0.1.0",
+  "api_version": 1,
+  "license": "GPL-3.0",
+  "tagline": "Let Vaultime count Game Mode playtime and show it in the QAM",
+  "description": "decky-vaultime drives Vaultime's own headless tracker on the Steam Deck's Game Mode and shows what it counts in the Quick Access Menu. Vaultime does the counting; the plugin never detects, configures or signs anything itself.",
+  "flags": [],
+  "publish": {
+    "tags": [
+      "vaultime",
+      "playtime",
+      "game-mode",
+      "steam-deck"
+    ],
+    "description": "Start Vaultime's Game Mode tracker from the Quick Access Menu and see the playtime it counts.",
+    "image": "https://raw.githubusercontent.com/Clusters/decky-vaultime/refs/heads/main/assets/icon.png"
+  }
+}
