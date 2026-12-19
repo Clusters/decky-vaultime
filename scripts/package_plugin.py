@@ -34,6 +34,7 @@ FILES = (
     "dist/index.js",
     "dist/index.js.map",
     "assets/icon.png",
+    "assets/qam-screenshot.png",
 )
 
 

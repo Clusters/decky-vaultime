@@ -10,18 +10,21 @@
 // live regardless). Every RPC goes through src/backend.ts — the ONE
 // seam.
 //
-// @decky/ui Button surface — verified against the .d.ts, not guessed:
-// node_modules/@decky/ui/dist/components/Button.d.ts:3-5 declares
-// ButtonProps (extends DialogButtonProps) and `Button: FC<ButtonProps>`,
-// re-exported through components/index.d.ts:1 and dist/index.d.ts:3;
-// Dialog.d.ts:8-12 (DialogButtonProps extends DialogCommonProps,
-// Dialog.d.ts:3-7) gives children?: ReactNode, disabled?: boolean and
-// onClick?(e: MouseEvent): void — exactly the three props used here.
-// PIECE 12: verify live — the VISUAL layout of the button row on a
-// real Deck (the prop surface itself is settled by the .d.ts above).
+// @decky/ui button/focus surface — verified against the .d.ts, not guessed:
+// Dialog.d.ts:8-22 declares the native primary/secondary button props
+// (children, disabled, onClick, and focus-related options), and
+// Focusable.d.ts:3-12 declares the flow-children navigation prop.
+// PIECE 12: verify live — the visual treatment and Right/Left navigation
+// on a real Deck.
 
 import { useRef, useState } from "react";
-import { Button, PanelSection, PanelSectionRow } from "@decky/ui";
+import {
+  DialogButtonPrimary,
+  DialogButtonSecondary,
+  Focusable,
+  PanelSection,
+  PanelSectionRow,
+} from "@decky/ui";
 
 import { callStart, callStop } from "./backend";
 import {
@@ -38,6 +41,8 @@ import type { StateSnapshot, SupervisorCallResult } from "./types";
 // MUTED_COLOR is this file's secondary-text tone.
 const WARNING_COLOR = "#f0ad4e";
 const MUTED_COLOR = "#8e8e93";
+const RUNNING_COLOR = "#5dd39e";
+const STOPPED_COLOR = "#f28b82";
 
 interface VaultimeControlsProps {
   /** The WHOLE snapshot (null = still loading; the internal_error
@@ -124,37 +129,67 @@ function VaultimeControls({ snapshot, onChanged }: VaultimeControlsProps) {
   const checklist = setupChecklist(setup);
   const warnings = preflightLines(snapshot.preflight ?? null);
   const label = (text: string) => (busy ? "…" : text);
+  const trackingRunning = unit?.running === true;
+  const startReasonDetail =
+    startReason === "Already counting." ? null : startReason;
+  const stopReasonDetail =
+    stopReason === "Nothing is running." ? null : stopReason;
 
   return (
     <>
       <PanelSection>
         <PanelSectionRow>
-          {/* PIECE 12: verify live — the button-row layout on a real
-              Deck (the Button props themselves are settled above). */}
-          <div style={{ display: "flex", gap: "0.5rem" }}>
-            <Button
+          {/* Keep the native Decky button treatment, but make the gamepad
+              navigation explicitly horizontal so Right/Left moves between
+              the two actions instead of falling back to vertical flow. */}
+          <Focusable
+            flow-children="row"
+            style={{ display: "flex", gap: "0.5rem", width: "100%" }}
+          >
+            <DialogButtonPrimary
               disabled={busy || startReason !== null}
               onClick={() => run(() => callStart())}
+              style={{
+                flex: "1 1 0",
+                minWidth: 0,
+                padding: "10px 8px",
+                whiteSpace: "nowrap",
+              }}
             >
-              {label("Start Vaultime")}
-            </Button>
-            <Button
+              {label("Start")}
+            </DialogButtonPrimary>
+            <DialogButtonSecondary
               disabled={busy || stopReason !== null}
               onClick={() => run(() => callStop())}
+              style={{
+                flex: "1 1 0",
+                minWidth: 0,
+                padding: "10px 8px",
+                whiteSpace: "nowrap",
+              }}
             >
-              {label("Stop Vaultime")}
-            </Button>
+              {label("Stop")}
+            </DialogButtonSecondary>
+          </Focusable>
+        </PanelSectionRow>
+
+        <PanelSectionRow>
+          <div>
+            Vaultime tracking{" "}
+            <span style={{ color: trackingRunning ? RUNNING_COLOR : STOPPED_COLOR }}>
+              {trackingRunning ? "running" : "stopped"}
+            </span>
           </div>
         </PanelSectionRow>
 
-        {startReason !== null && (
+        {startReasonDetail !== null && (
           <PanelSectionRow>
-            <div style={{ color: MUTED_COLOR }}>{startReason}</div>
+            <div style={{ color: MUTED_COLOR }}>{startReasonDetail}</div>
           </PanelSectionRow>
         )}
-        {stopReason !== null && (
+        {stopReasonDetail !== null && (
           <PanelSectionRow>
-            <div style={{ color: MUTED_COLOR }}>{stopReason}</div>
+            <div style={{ color: MUTED_COLOR }}>{stopReasonDetail}</div>
           </PanelSectionRow>
         )}
         {unit?.adopted === true && (

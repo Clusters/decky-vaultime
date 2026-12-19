@@ -126,16 +126,16 @@ try {
     "Celeste",
   );
 
-  // formatRecent: "Xh Ym in the last N days" style.
+  // formatRecent: "Last N days: Xh Ym" style.
   checkContains(
-    "formatRecent(7650000, 7) contains '2h 07m' and '7 days'",
+    "formatRecent(7650000, 7) contains 'Last 7 days' and '2h 07m'",
     formatRecent(7650000, 7),
-    ["2h 07m", "7 days"],
+    ["Last 7 days", "2h 07m"],
   );
   check(
-    "formatRecent(3600000, 1) == '1h 00m in the last 1 day'",
+    "formatRecent(3600000, 1) == 'Last 1 day: 1h 00m'",
     formatRecent(3600000, 1),
-    "1h 00m in the last 1 day",
+    "Last 1 day: 1h 00m",
   );
 } catch (error) {
   failures += 1;

@@ -18,13 +18,15 @@ Vaultime does the counting. This plugin only starts and stops the tracker named 
    ```
 2. Open Vaultime once in **Desktop Mode**. This creates its data folder and `launch.json`.
 3. In Vaultime’s library, **add your games or enable auto-add**. Otherwise Vaultime may see a game process but count nothing because the game is not in its library.
-4. Install this plugin, open **QAM → Decky Loader → Vaultime**, and press **Start Vaultime**.
+4. Install this plugin, open **QAM → Decky Loader → Vaultime**, and press **Start**.
 
 The plugin never downloads or updates Vaultime. It starts only the program named by `launch.json`.
 
 ## Using the panel
 
-The QAM (Quick-Access-Menu) panel shows the games and playtime reported by Vaultime, including today’s and recent playtime. **Start Vaultime** and **Stop Vaultime** control the headless tracker.
+The QAM (Quick-Access-Menu) panel shows the tracker state, running games, and playtime reported by Vaultime, including today’s and recent playtime. **Start** and **Stop** control the headless tracker.
+
+![Vaultime QAM panel showing tracking state, game tracking, playtime, and versions](assets/qam-screenshot.png)
 
 If `key_waits` is shown, play is counted but sharing waits for the Desktop Mode keyring to settle. Vaultime’s settings and detection UI remain in Desktop Mode.
 

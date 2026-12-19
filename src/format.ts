@@ -17,10 +17,10 @@ export function formatDuration(ms: number): string {
 }
 
 /** The recent-play window, as Vaultime reports it: raw ms + the day
- * count from the status, rendered "12h 30m in the last 7 days" style. */
+ * count from the status, rendered "Last 7 days: 12h 30m" style. */
 export function formatRecent(ms: number, days: number): string {
   const dayWord = days === 1 ? "day" : "days";
-  return `${formatDuration(ms)} in the last ${days} ${dayWord}`;
+  return `Last ${days} ${dayWord}: ${formatDuration(ms)}`;
 }
 
 /** A running entry's title, or "Hidden game" when Vaultime hides it
