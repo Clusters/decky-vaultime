@@ -43,8 +43,13 @@ except ImportError:
     # stay import-safe anywhere (the dev tests import it).
     decky = None
 
+from autostart import GameModeSessionProbe  # noqa: E402
+from plugin_state import PluginStateStore  # noqa: E402
 from state_hub import (  # noqa: E402 — import order intentional (see above)
+    CALLABLE_ACK_NOTIFICATION,
+    CALLABLE_GET_NOTIFICATIONS,
     CALLABLE_GET_STATE,
+    CALLABLE_SET_AUTOSTART,
     CALLABLE_START,
     CALLABLE_STOP,
     StateHub,
@@ -61,6 +66,12 @@ def _log(level: str, msg: str, *args) -> None:
     getattr(target, level)(msg, *args)
 
 
+def _plugin_directory(name: str) -> str | None:
+    """Resolve Decky's per-plugin directories without requiring decky in tests."""
+    value = getattr(decky, name, None) if decky is not None else None
+    return value or os.environ.get(name)
+
+
 # ------------------------------------- Decky surface (live-verified) ----
 #
 # LIVE-VERIFIED (Decky Loader 3.3.1, Deck, 2026-12-17):
@@ -68,7 +79,7 @@ def _log(level: str, msg: str, *args) -> None:
 #   the frontend-callable routes — the rpc from @decky/api call('<route>')
 #   resolves route name == method name. There is NO imperative
 #   registration surface (neither register_callable nor registerCallback
-#   exists), so the three vaultime_* callables ARE public methods on
+#   exists), so the namespaced vaultime_* callables ARE public methods on
 #   Plugin below.
 # - Events: `decky.emit(...)` EXISTS but is an ASYNC function: calling it
 #   returns a coroutine that must be scheduled on the running loop, else
@@ -150,11 +161,19 @@ class Plugin:
         registration — the loader exposes the public methods directly
         (live-verified Decky 3.x)."""
         _log("info", "decky-vaultime: backend starting")
+        logger = decky.logger if decky is not None else _LOG
+        state_store = PluginStateStore(
+            settings_dir=_plugin_directory("DECKY_PLUGIN_SETTINGS_DIR"),
+            runtime_dir=_plugin_directory("DECKY_PLUGIN_RUNTIME_DIR"),
+            logger=logger,
+        )
         hub = StateHub(
             home=os.path.expanduser("~"),  # Decky backends run as the player
             uid=os.getuid(),
-            logger=decky.logger if decky is not None else _LOG,
+            logger=logger,
             emit=_hub_emit,
+            state_store=state_store,
+            session_probe=GameModeSessionProbe(uid=os.getuid()),
         )
         self._hub = hub
         # Orphan handling FIRST (Piece 7's path): a tracker orphaned by a
@@ -184,8 +203,8 @@ class Plugin:
     # -- the Decky-exposed callables --------------------------------------
     # LIVE-VERIFIED (Decky Loader 3.3.1, Deck, 2026-12-17): the loader
     # exposes the Plugin class's PUBLIC METHODS as the frontend-callable
-    # routes — the method name IS the route the frontend calls. The three
-    # names below are the wire contract (pinned against the state_hub
+    # routes — the method name IS the route the frontend calls. The names
+    # below are the wire contract (pinned against the state_hub
     # constants at module level). They NEVER raise out: the hub callables
     # never-raise already, and the not-initialised branches cover a
     # failed init.
@@ -218,6 +237,24 @@ class Plugin:
             }
         return await self._hub.call_stop()
 
+    async def vaultime_set_autostart(self, enabled: bool) -> dict:
+        """Persist the plugin-owned autostart preference."""
+        if self._hub is None:
+            return {"ok": False, "detail": "backend not initialised"}
+        return await self._hub.call_set_autostart(enabled)
+
+    async def vaultime_get_notifications(self) -> list[dict]:
+        """Return pending notifications for a frontend which just connected."""
+        if self._hub is None:
+            return []
+        return await self._hub.call_get_notifications()
+
+    async def vaultime_ack_notification(self, notification_id: str) -> dict:
+        """Acknowledge a notification after its toast has been displayed."""
+        if self._hub is None:
+            return {"ok": False, "detail": "backend not initialised"}
+        return await self._hub.call_ack_notification(notification_id)
+
     async def _main(self):
         # Asyncio-compatible long-running code, run as a task when the plugin
         # loads. This is the hook decky-loader actually calls (it never calls
@@ -229,10 +266,13 @@ class Plugin:
         await self.deinit()
 
 
-# Contract pins: the three method names ARE the wire contract — the
+# Contract pins: the method names ARE the wire contract — the
 # loader exposes them as the frontend routes, so a rename must fail
 # loudly at import time, not silently on the Deck. Plain asserts: cheap,
 # and the dev suite pins the same names independently.
 assert Plugin.vaultime_get_state.__name__ == CALLABLE_GET_STATE
 assert Plugin.vaultime_start.__name__ == CALLABLE_START
 assert Plugin.vaultime_stop.__name__ == CALLABLE_STOP
+assert Plugin.vaultime_set_autostart.__name__ == CALLABLE_SET_AUTOSTART
+assert Plugin.vaultime_get_notifications.__name__ == CALLABLE_GET_NOTIFICATIONS
+assert Plugin.vaultime_ack_notification.__name__ == CALLABLE_ACK_NOTIFICATION

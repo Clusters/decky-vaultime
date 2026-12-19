@@ -31,11 +31,13 @@
 // names vaultime_status_changed / vaultime_state_changed and the
 // payload types are settled by state_hub.py and are NOT in question.
 
-import { addEventListener, call, removeEventListener } from "@decky/api";
+import { addEventListener, call, removeEventListener, toaster } from "@decky/api";
+import type { ToastData } from "@decky/api";
 
 import type {
   StateSnapshot,
   SupervisorCallResult,
+  VaultimeNotification,
   VaultimeStatusEvent,
 } from "./types";
 
@@ -62,6 +64,36 @@ export function callStop(): Promise<SupervisorCallResult> {
   return call<[], SupervisorCallResult>("vaultime_stop");
 }
 
+/** ``vaultime_set_autostart`` — persist the plugin-owned preference. */
+export function callSetAutostart(
+  enabled: boolean,
+): Promise<{ ok: boolean; autostart?: boolean; detail?: string }> {
+  return call<[boolean], { ok: boolean; autostart?: boolean; detail?: string }>(
+    "vaultime_set_autostart",
+    enabled,
+  );
+}
+
+/** ``vaultime_get_notifications`` — retrieve unacknowledged toast payloads. */
+export function getNotifications(): Promise<VaultimeNotification[]> {
+  return call<[], VaultimeNotification[]>("vaultime_get_notifications");
+}
+
+/** ``vaultime_ack_notification`` — remove a delivered outbox entry. */
+export function ackNotification(
+  notificationId: string,
+): Promise<{ ok: boolean; detail?: string }> {
+  return call<[string], { ok: boolean; detail?: string }>(
+    "vaultime_ack_notification",
+    notificationId,
+  );
+}
+
+/** Display a Decky/Steam toast through the single frontend API seam. */
+export function showToast(toast: ToastData): void {
+  toaster.toast(toast);
+}
+
 /** Subscribe to ``vaultime_status_changed`` (the status slice only);
  * returns the disposer to call on unmount. */
 export function onStatusChanged(
@@ -84,5 +116,18 @@ export function onStateChanged(
   addEventListener<[StateSnapshot]>("vaultime_state_changed", listener);
   return () => {
     removeEventListener<[StateSnapshot]>("vaultime_state_changed", listener);
+  };
+}
+
+/** Subscribe to actionable backend notifications for Steam toast display. */
+export function onNotification(
+  listener: (notification: VaultimeNotification) => void,
+): () => void {
+  addEventListener<[VaultimeNotification]>("vaultime_notification", listener);
+  return () => {
+    removeEventListener<[VaultimeNotification]>(
+      "vaultime_notification",
+      listener,
+    );
   };
 }

@@ -18,13 +18,15 @@ Vaultime does the counting. This plugin only starts and stops the tracker named 
    ```
 2. Open Vaultime once in **Desktop Mode**. This creates its data folder and `launch.json`.
 3. In Vaultime’s library, **add your games or enable auto-add**. Otherwise Vaultime may see a game process but count nothing because the game is not in its library.
-4. Install this plugin, open **QAM → Decky Loader → Vaultime**, and press **Start**.
+4. Install this plugin and open **QAM → Decky Loader → Vaultime**. Press **Start** manually, or enable **Autostart on Game Mode** to start Vaultime whenever Game Mode opens.
 
 The plugin never downloads or updates Vaultime. It starts only the program named by `launch.json`.
 
 ## Using the panel
 
-The QAM (Quick-Access-Menu) panel shows the tracker state, running games, and playtime reported by Vaultime, including today’s and recent playtime. **Start** and **Stop** control the headless tracker.
+The QAM (Quick-Access-Menu) panel shows the tracker state, running games, and playtime reported by Vaultime, including today’s and recent playtime. **Start** and **Stop** control the headless tracker. **Autostart on Game Mode** is a plugin preference, not a Vaultime setting; it is off by default. After a manual **Stop**, autostart stays paused for that Game Mode session and resumes with the next one.
+
+If an automatic start fails or Vaultime exits abnormally, the plugin shows a Decky/Steam notification even when the QAM is closed. If another tracker is still quitting, the plugin makes one delayed retry before reporting a repeated failure. Normal stops, Desktop Mode switches, and Vaultime’s “already counting” state do not produce crash notifications. Details remain in `journalctl --user -u vaultime-game-mode`.
 
 ![Vaultime QAM panel showing tracking state, game tracking, playtime, and versions](assets/qam-screenshot.png)
 
@@ -40,7 +42,8 @@ A game streamed to the Deck has no local process there, so **the Deck counts not
   ```bash
   journalctl --user -u vaultime-game-mode
   ```
-- A stale `game-mode.sock` file can remain after the tracker exits. It is harmless; the client retries the connection.
+- An autostart failure toast means Vaultime did not start during that Game Mode session. Check the setup checklist and the journal above; enabling autostart does not bypass Vaultime’s Desktop Mode setup requirement.
+- A stale `game-mode.sock` file can remain after the tracker exits. It is harmless; the client retries the connection. Socket timeouts alone are not treated as crashes.
 - A disk-space warning does not block starting the tracker. It means Vaultime may run from its mount with weaker quit guarantees.
 - Game Mode and Desktop Mode share Vaultime’s data folder and persistent state. Settings remain in Desktop Mode.
 
@@ -60,6 +63,9 @@ python3 dev/test_launchjson.py
 python3 dev/test_preflight.py
 python3 dev/test_status_client.py
 python3 dev/test_orphan_guard.py
+python3 dev/test_plugin_state.py
+python3 dev/test_autostart.py
+python3 dev/test_notifications.py
 python3 dev/mock_smoke.py
 node dev/test_format.mjs
 node dev/test_faults.mjs
@@ -73,7 +79,7 @@ Build a store-ready archive with:
 python3 scripts/package_plugin.py
 ```
 
-The script uses an explicit allowlist and fails if a root-level Python module is omitted. It includes `plugin.json`, `package.json` (`"type": "module"`), `dist/`, **all six backend modules**, `README.md`, `LICENSE`, and the icon. Do not hand-package only `plugin.json`, `dist/`, and `main.py`: the backend’s sibling imports and Decky 4’s module-loading metadata are required.
+The script uses an explicit allowlist and fails if a root-level Python module is omitted. It includes `plugin.json`, `package.json` (`"type": "module"`), `dist/`, **all eight backend modules**, `README.md`, `LICENSE`, and the icon. Do not hand-package only `plugin.json`, `dist/`, and `main.py`: the backend’s sibling imports and Decky 4’s module-loading metadata are required.
 
 See [STORE.md](STORE.md) for the draft store listing. Publishing, tagging, and the store pull request are maintainer actions and are not performed by the packaging script.
 

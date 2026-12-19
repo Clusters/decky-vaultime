@@ -121,6 +121,7 @@ __all__ = [
     "CheckState",
     "DATA_FOLDER_RELPATH",
     "GAMESCOPE_ENV_FILENAME",
+    "parse_env_file",
     "Preflight",
     "run_preflight",
 ]
@@ -249,7 +250,7 @@ def _probe_unix_socket(path: str, timeout_s: float) -> None:
         sock.close()
 
 
-def _parse_env_file(text: str) -> dict[str, str]:
+def parse_env_file(text: str) -> dict[str, str]:
     """Parse a plain KEY=VALUE environment file (gamescope's format):
     tolerate other keys, ignore comments (``#``) and blank lines; the
     first value of a key wins."""
@@ -363,7 +364,7 @@ def _check_gamescope_display(xdg_runtime_dir: str) -> CheckResult:
             14,
             f"gamescope environment file {path} cannot be read: {exc}",
         )
-    display = _parse_env_file(text).get("DISPLAY")
+    display = parse_env_file(text).get("DISPLAY")
     if not display:
         return CheckResult(
             CheckName.GAMESCOPE_DISPLAY,

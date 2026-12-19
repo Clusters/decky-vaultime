@@ -125,6 +125,20 @@ export interface LoadSlice {
   detail: string;
 }
 
+export interface SettingsSlice {
+  /** Plugin-owned autostart preference; not a Vaultime setting. */
+  autostart: boolean;
+}
+
+export interface VaultimeNotification {
+  id: string;
+  kind: "autostart_failed" | "unexpected_exit" | string;
+  title: string;
+  body: string;
+  detail: string;
+  created_at: number;
+}
+
 /** The WHOLE snapshot (state_hub.get_state()): ONE JSON-serializable
  * dict; the payload of ``vaultime_state_changed`` AND the return of
  * ``vaultime_get_state``. Every value is what the backend relays — ms
@@ -141,6 +155,7 @@ export interface StateSnapshot {
   poll: PollSlice;
   preflight: PreflightSlice | null;
   load: LoadSlice | null;
+  settings: SettingsSlice;
   advice: string;
 }
 
@@ -154,4 +169,6 @@ export interface SupervisorCallResult {
   exit_code: number | null;
   detail: string;
   blocked_by: string[];
+  /** Present when Vaultime stopped but its autostart suppression could not be saved. */
+  suppression_error?: string;
 }

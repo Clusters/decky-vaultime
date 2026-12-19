@@ -40,10 +40,16 @@ for _p in (HERE, ROOT):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from autostart import GameModeSession  # noqa: E402
+from plugin_state import PluginStateStore  # noqa: E402
 from state_hub import (  # noqa: E402
+    CALLABLE_ACK_NOTIFICATION,
+    CALLABLE_GET_NOTIFICATIONS,
     CALLABLE_GET_STATE,
+    CALLABLE_SET_AUTOSTART,
     CALLABLE_START,
     CALLABLE_STOP,
+    EVENT_NOTIFICATION,
     EVENT_STATE_CHANGED,
     EVENT_STATUS_CHANGED,
     StateHub,
@@ -618,6 +624,63 @@ class OnLoadTests(StateHubTestBase):
             release.set()  # let the adopt watcher settle
             await hub.stop_tasks()
 
+    async def test_adopted_abnormal_exit_waits_for_session_observation(self):
+        class Probe:
+            def __init__(self):
+                self.session = GameModeSession(
+                    known=True, active=True, ready=False, id="session-a"
+                )
+
+            async def probe(self):
+                return self.session
+
+        runner = DispatchRunner({
+            "is-active": lambda *a, **kw: FakeProc(
+                exit_code=0, stdout=b"active\n"
+            ),
+            # The adopted unit ends with an abnormal status immediately.
+            "wait": lambda *a, **kw: FakeProc(exit_code=1),
+            "show": lambda *a, **kw: FakeProc(exit_code=0, stdout=b"1\n"),
+        })
+        home = self.make_home()
+        sup = self.make_supervisor(
+            runner=runner, home=home, env={"PATH": "/usr/bin"}
+        )
+        probe = Probe()
+        hub = self.make_hub(
+            home=home,
+            supervisor=sup,
+            session_probe=probe,
+            state_store=PluginStateStore(),
+        )
+        # Injected supervisors do not get the default supervisor's automatic
+        # callback wiring; connect it explicitly for this notification test.
+        sup._on_exit = hub.on_unit_exit
+        try:
+            await hub.on_load()
+            await self.wait_until(
+                lambda: sup.last_exit is not None,
+                2,
+                "adopted unit did not deliver its exit",
+            )
+            self.assertEqual(self.recorder.payloads(EVENT_NOTIFICATION), [])
+
+            # The first ready observation makes the buffered exit attributable.
+            probe.session = GameModeSession(
+                known=True, active=True, ready=True, id="session-a", display=":0"
+            )
+            await hub._autostart.refresh()
+            payloads = self.recorder.payloads(EVENT_NOTIFICATION)
+            self.assertEqual(len(payloads), 1)
+            self.assertEqual(payloads[0]["kind"], "unexpected_exit")
+
+            # Duplicate exit delivery and another refresh remain deduplicated.
+            hub.on_unit_exit(sup.last_exit)
+            await hub._autostart.refresh()
+            self.assertEqual(len(self.recorder.payloads(EVENT_NOTIFICATION)), 1)
+        finally:
+            await hub.stop_tasks()
+
 
 # --------------------------------------------- poll outcome only on change ---
 
@@ -798,9 +861,17 @@ class SurfaceNameTests(unittest.TestCase):
     def test_surface_names_are_namespaced(self):
         self.assertEqual(EVENT_STATUS_CHANGED, "vaultime_status_changed")
         self.assertEqual(EVENT_STATE_CHANGED, "vaultime_state_changed")
+        self.assertEqual(EVENT_NOTIFICATION, "vaultime_notification")
         self.assertEqual(CALLABLE_GET_STATE, "vaultime_get_state")
         self.assertEqual(CALLABLE_START, "vaultime_start")
         self.assertEqual(CALLABLE_STOP, "vaultime_stop")
+        self.assertEqual(CALLABLE_SET_AUTOSTART, "vaultime_set_autostart")
+        self.assertEqual(
+            CALLABLE_GET_NOTIFICATIONS, "vaultime_get_notifications"
+        )
+        self.assertEqual(
+            CALLABLE_ACK_NOTIFICATION, "vaultime_ack_notification"
+        )
 
     def test_plugin_callables_are_public_methods_with_pinned_names(self):
         # LIVE-VERIFIED Decky surface (Decky Loader 3.3.1, Deck,
@@ -816,6 +887,17 @@ class SurfaceNameTests(unittest.TestCase):
         )
         self.assertEqual(main.Plugin.vaultime_start.__name__, CALLABLE_START)
         self.assertEqual(main.Plugin.vaultime_stop.__name__, CALLABLE_STOP)
+        self.assertEqual(
+            main.Plugin.vaultime_set_autostart.__name__, CALLABLE_SET_AUTOSTART
+        )
+        self.assertEqual(
+            main.Plugin.vaultime_get_notifications.__name__,
+            CALLABLE_GET_NOTIFICATIONS,
+        )
+        self.assertEqual(
+            main.Plugin.vaultime_ack_notification.__name__,
+            CALLABLE_ACK_NOTIFICATION,
+        )
 
 
 # ---------------------------------- main.py glue: callables + coroutine emit ---
@@ -855,6 +937,15 @@ class CallableDelegationTests(unittest.IsolatedAsyncioTestCase):
         async def call_stop(self):
             return self.stopped
 
+        async def call_set_autostart(self, enabled):
+            return {"ok": True, "autostart": enabled}
+
+        async def call_get_notifications(self):
+            return []
+
+        async def call_ack_notification(self, notification_id):
+            return {"ok": bool(notification_id)}
+
     async def test_delegates_to_the_hub(self):
         import main
 
@@ -864,6 +955,15 @@ class CallableDelegationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await plugin.vaultime_get_state(), hub.state)
         self.assertEqual(await plugin.vaultime_start(), hub.started)
         self.assertEqual(await plugin.vaultime_stop(), hub.stopped)
+        self.assertEqual(
+            await plugin.vaultime_set_autostart(True),
+            {"ok": True, "autostart": True},
+        )
+        self.assertEqual(await plugin.vaultime_get_notifications(), [])
+        self.assertEqual(
+            await plugin.vaultime_ack_notification("notification-id"),
+            {"ok": True},
+        )
 
     async def test_uninitialised_fallbacks_never_raise(self):
         import main
@@ -881,6 +981,11 @@ class CallableDelegationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(stop["exit_code"])
         self.assertEqual(stop["detail"], "backend not initialised")
         self.assertEqual(stop["blocked_by"], [])
+        autostart = await plugin.vaultime_set_autostart(True)
+        self.assertFalse(autostart["ok"])
+        self.assertEqual(await plugin.vaultime_get_notifications(), [])
+        acknowledgement = await plugin.vaultime_ack_notification("id")
+        self.assertFalse(acknowledgement["ok"])
 
 
 class HubEmitCoroutineTests(unittest.TestCase):

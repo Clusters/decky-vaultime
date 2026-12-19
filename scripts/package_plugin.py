@@ -24,6 +24,8 @@ FILES = (
     "plugin.json",
     "package.json",
     "main.py",
+    "plugin_state.py",
+    "autostart.py",
     "status_client.py",
     "launchjson.py",
     "preflight.py",

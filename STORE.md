@@ -6,7 +6,7 @@ This is preparation only; it has not been published.
 - **Display name:** Vaultime Game Mode
 - **Author:** Clusters
 - **Version:** `0.1.0`
-- **Summary:** Start Vaultime’s headless Game Mode tracker from the Quick Access Menu and see the playtime it counts.
+- **Summary:** Start Vaultime’s headless Game Mode tracker from the Quick Access Menu or automatically on Game Mode entry, and see the playtime it counts.
 - **Tags:** `vaultime`, `playtime`, `game-mode`, `steam-deck`
 - **Image:** https://raw.githubusercontent.com/Clusters/decky-vaultime/refs/heads/main/assets/icon.png
 - **Source:** https://github.com/Clusters/decky-vaultime

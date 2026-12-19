@@ -12,11 +12,12 @@
 
 """Backend state hub: ONE snapshot + the change events for the QAM.
 
-Piece 8 wires the three long-lived pieces — ``status_client.StatusPoller``,
-``launchjson.LaunchJsonWatcher``, ``supervisor.GameModeSupervisor`` — into
-ONE JSON-serializable snapshot and two change events, so the QAM panel
-(Pieces 9/10) only ever RENDERS what the backend emits and never computes
-anything itself.
+The long-lived pieces — ``status_client.StatusPoller``,
+``launchjson.LaunchJsonWatcher``, ``supervisor.GameModeSupervisor`` — are wired
+into ONE JSON-serializable snapshot and change events.  The optional autostart
+coordinator adds Game Mode session handling, while the plugin-owned state
+store persists its preference, Stop suppression, and notification outbox.  The
+QAM panel renders backend facts; it does not detect games or invent playtime.
 
 The surface (every name is namespaced ``vaultime_*`` — other plugins share
 the loader's global namespace, so NEVER a bare global name):
@@ -25,8 +26,11 @@ Callables (the frontend calls them via RPC; the bodies are the hub's
 ``call_*`` methods, registered by main.py):
 
 - ``vaultime_get_state`` -> ``call_get_state()``: the whole snapshot.
-- ``vaultime_start``     -> ``call_start()``:    start the tracker unit.
-- ``vaultime_stop``      -> ``call_stop()``:     stop the tracker unit.
+- ``vaultime_start``     -> ``call_start()``:    start the tracker unit manually.
+- ``vaultime_stop``      -> ``call_stop()``:     stop it and suppress this session's autostart.
+- ``vaultime_set_autostart`` -> ``call_set_autostart(enabled)``: persist the plugin preference.
+- ``vaultime_get_notifications`` -> pending frontend notification payloads.
+- ``vaultime_ack_notification`` -> acknowledge a displayed toast.
 
 Events (backend -> frontend, payloads are plain dicts):
 
@@ -38,6 +42,8 @@ Events (backend -> frontend, payloads are plain dicts):
   completion, launch.json watcher change, and poll-outcome CHANGE (not
   every tick — only when the poll outcome differs from the last reported
   one; the first result counts as a change).
+- ``vaultime_notification`` — one persisted actionable notification payload;
+  the frontend displays it and acknowledges its ID.
 
 Snapshot schema (``get_state()``; every value JSON-serializable — enums
 -> their ``.value`` strings, dataclasses -> plain dicts; ms stay RAW ms):
@@ -54,19 +60,19 @@ Snapshot schema (``get_state()``; every value JSON-serializable — enums
                    — or None when no start ran preflight yet
      "load":       {"action", "detail"} from on_load — or None before
                    it ran
+     "settings":   {"autostart": bool} — plugin-owned, not Vaultime config
      "advice":     retry_advice(last_exit) — "" when no advice applies}
 
 Unload decision (documented, deliberate): ``stop_tasks()`` stops the
-poller + watcher but does NOT stop the systemd unit — the tracker keeps
+poller + watcher + autostart probe but does NOT stop the systemd unit — the tracker keeps
 counting through a Decky restart, and the fresh backend ADOPTS it via
 ``on_load()`` (exactly Piece 7's path). Stopping the unit on unload would
 throw away a healthy counting session.
 
-Hard rule: the hub COMPUTES nothing — it only relays + serializes. The
-single source of truth stays in the backend: the status socket, launch.json
-and the unit are relayed exactly as they are (ms stay raw ms); all
-formatting happens in the QAM panel (Pieces 9/10). Nothing is invented,
-aggregated or reformatted here.
+Hard rule: the hub does not detect games, write Vaultime settings, or invent
+playtime.  The status socket, launch.json and unit remain the sources of truth
+(ms stay raw ms); formatting happens in the QAM panel.  Autostart only invokes
+the supervisor's normal fresh-launch.json + preflight start path.
 
 Test seams: ``supervisor`` is injectable (tests pass one built with a
 fake subprocess_runner); ``emit`` is an injected callable
@@ -78,16 +84,22 @@ emitter; tests collect into a list); ``status_socket_path`` None means
 import json
 import logging
 
+from autostart import AutostartManager, GameModeSessionProbe
 from launchjson import LaunchJsonWatcher
+from plugin_state import PluginStateStore
 from status_client import StatusPoller
-from supervisor import GameModeSupervisor, retry_advice
+from supervisor import GameModeSupervisor, StartOutcome, retry_advice
 
 __all__ = [
     "EVENT_STATUS_CHANGED",
     "EVENT_STATE_CHANGED",
+    "EVENT_NOTIFICATION",
     "CALLABLE_GET_STATE",
     "CALLABLE_START",
     "CALLABLE_STOP",
+    "CALLABLE_SET_AUTOSTART",
+    "CALLABLE_GET_NOTIFICATIONS",
+    "CALLABLE_ACK_NOTIFICATION",
     "StateHub",
 ]
 
@@ -95,11 +107,15 @@ __all__ = [
 # loader's global namespace; NEVER a bare global name).
 EVENT_STATUS_CHANGED = "vaultime_status_changed"
 EVENT_STATE_CHANGED = "vaultime_state_changed"
+EVENT_NOTIFICATION = "vaultime_notification"
 
-# The callable names the frontend calls via RPC (main.py registers them).
+# The callable names the frontend calls via RPC (main.py exposes them).
 CALLABLE_GET_STATE = "vaultime_get_state"
 CALLABLE_START = "vaultime_start"
 CALLABLE_STOP = "vaultime_stop"
+CALLABLE_SET_AUTOSTART = "vaultime_set_autostart"
+CALLABLE_GET_NOTIFICATIONS = "vaultime_get_notifications"
+CALLABLE_ACK_NOTIFICATION = "vaultime_ack_notification"
 
 # Internal-error outcome for the callables: a crash inside a callable
 # returns this instead of raising — the RPC must never die.
@@ -148,6 +164,26 @@ def _result_to_dict(result) -> dict:
     }
 
 
+class _StateHubAutostartManager(AutostartManager):
+    """Autostart manager with a hub callback after each session refresh.
+
+    An adopted unit can exit while ``on_load`` is still establishing the
+    first Game Mode session.  The hub buffers that exit and uses this hook
+    to deliver it once a ready session makes notification attribution
+    possible.  The manager's own refresh loop calls this override too, so
+    the flush does not depend on a later unit exit or a poller tick.
+    """
+
+    def __init__(self, *, on_session_observation, **kwargs):
+        self._on_session_observation = on_session_observation
+        super().__init__(**kwargs)
+
+    async def refresh(self) -> None:
+        await super().refresh()
+        if self.can_notify and self._on_session_observation is not None:
+            self._on_session_observation()
+
+
 class StateHub:
     """Wires the poller + watcher + supervisor into ONE snapshot + events.
 
@@ -165,6 +201,11 @@ class StateHub:
       means headless (events are logged and dropped).
     - ``poller_interval_s`` / ``watcher_interval_s`` — the loops' cadence
       (the modules' own defaults: 2.5 s / 3.0 s).
+    - ``state_store`` — plugin-owned persistent settings/runtime state.  If
+      omitted, an in-memory store is used (useful for headless tests).
+    - ``session_probe`` — optional read-only Game Mode probe.  Supplying it
+      enables the autostart coordinator; tests must inject a fake probe.
+    - ``autostart_interval_s`` — autostart/session probe cadence.
     - ``logger`` — optional ``logging.Logger`` (injected, no decky
       import).
     """
@@ -179,10 +220,33 @@ class StateHub:
         emit=None,
         poller_interval_s: float = 2.5,
         watcher_interval_s: float = 3.0,
+        state_store: PluginStateStore | None = None,
+        session_probe: GameModeSessionProbe | None = None,
+        autostart_interval_s: float = 2.0,
         logger: logging.Logger | None = None,
     ) -> None:
         self._logger = logger
         self._emit = emit
+        self._state = state_store if state_store is not None else PluginStateStore(logger=logger)
+        self._autostart = None
+        self._start_source = "manual"
+        self._stop_in_progress = False
+        # A successful manual Stop remains expected until the unit's exit
+        # callback arrives.  The boolean is deliberately not tied to the
+        # duration of supervisor.stop(): systemctl can return before the
+        # unit's wait task reports its final status.
+        self._expected_stop = False
+        self._stop_exit_observed = False
+        # Explicit manual starts end the previous Stop's suppression.  This
+        # also lets persisted suppression from an earlier backend restart be
+        # honoured without suppressing a crash from a newer manual run.
+        self._manual_start_since_stop = False
+        self._last_exit_notification = None
+        # An adopted-unit exit can arrive before the first ready session
+        # observation.  Keep one result (and its source/key) until flush.
+        self._pending_exit = None
+        self._pending_exit_source = "manual"
+        self._pending_exit_key = None
         self._load_report = None  # LoadReport | None, set by on_load()
         self._last_preflight = None  # Preflight | None, last start()'s run
         # The poll outcome last reported via state_changed: the outcome
@@ -209,6 +273,20 @@ class StateHub:
             logger=logger,
             on_update=self._on_watcher_change,
         )
+        if session_probe is not None:
+            # The probe is explicitly injected: production main.py supplies the
+            # real read-only systemd probe, while tests supply a fake.  No
+            # hidden real systemctl call can occur in a headless hub test.
+            self._autostart = _StateHubAutostartManager(
+                probe=session_probe,
+                settings=self._state,
+                start=self._call_start_autostart,
+                is_running=lambda: bool(self._supervisor.running),
+                on_failure=self._on_autostart_failure,
+                interval_s=autostart_interval_s,
+                logger=logger,
+                on_session_observation=self._flush_pending_exit,
+            )
         # Change-detection bookkeeping: the unit slice as of the last
         # emitted snapshot — the per-tick reconciliation safety net
         # (see _reconcile_unit) compares against it.
@@ -225,6 +303,12 @@ class StateHub:
         pure relay."""
         report = await self._supervisor.on_load()
         self._load_report = report
+        if self._autostart is not None:
+            # Orphan adoption has already happened, so this cannot second-start
+            # a healthy tracker.  The refresh hook flushes an adopted-unit exit
+            # buffered while the first session observation was not ready.
+            await self._autostart.refresh()
+            self._flush_pending_exit()
         self._emit_state_changed()
         return report
 
@@ -233,6 +317,8 @@ class StateHub:
         on_load() already adopted any orphaned unit before this runs."""
         await self._poller.start()
         await self._watcher.start()
+        if self._autostart is not None:
+            await self._autostart.start()
 
     async def stop_tasks(self) -> None:
         """Stop the poller + watcher.
@@ -244,6 +330,8 @@ class StateHub:
         healthy counting session; and cancelling the supervisor's task
         would not even stop the unit (only systemctl stop does). Both
         loops are idempotent to (re)start/stop."""
+        if self._autostart is not None:
+            await self._autostart.stop()
         await self._poller.stop()
         await self._watcher.stop()
 
@@ -262,8 +350,13 @@ class StateHub:
             "poll": self._poll_slice(),
             "preflight": self._preflight_slice(),
             "load": self._load_slice(),
+            "settings": self._settings_slice(),
             "advice": retry_advice(last_exit) if last_exit is not None else "",
         }
+
+    def _settings_slice(self) -> dict:
+        """Plugin-owned preferences; never Vaultime's own configuration."""
+        return {"autostart": bool(self._state.autostart)}
 
     def _setup_slice(self) -> dict:
         """launch.json state; None-safe before the watcher's first tick
@@ -375,6 +468,9 @@ class StateHub:
         if changed:
             self._emit_state_changed()
         self._reconcile_unit()
+        # Fallback for session state changed outside the manager's refresh
+        # hook (for example, a custom/injected coordinator).
+        self._flush_pending_exit()
 
     def _on_watcher_change(self, read) -> None:
         """LaunchJsonWatcher on_update: change-only by construction (a
@@ -382,12 +478,170 @@ class StateHub:
         the baseline and fires nothing)."""
         self._emit_state_changed()
 
+    def _notify(self, *, kind: str, title: str, body: str, detail: str = "") -> None:
+        """Persist a notification and emit it when a frontend is listening.
+
+        The outbox entry remains even when the emitter is absent or the
+        frontend has not connected yet; the frontend acknowledges it after
+        displaying the toast.
+        """
+        item = self._state.add_notification(
+            kind=kind, title=title, body=body, detail=detail
+        )
+        if item is None:
+            if self._logger is not None:
+                self._logger.error(
+                    "vaultime hub: could not persist notification: %s",
+                    self._state.error or "unknown persistence error",
+                )
+            return
+        self._emit_event(EVENT_NOTIFICATION, item)
+
+    def _on_autostart_failure(self, result: dict) -> None:
+        """Report a failed automatic start with Vaultime's own reason."""
+        detail = str(result.get("detail") or "")
+        self._notify(
+            kind="autostart_failed",
+            title="Vaultime did not start",
+            body=detail or "Autostart could not start Vaultime. Open the QAM panel for details.",
+        )
+
+    def _on_unexpected_exit(self, result) -> None:
+        """Report an abnormal unit exit without claiming a clean exit was a crash."""
+        self._notify(
+            kind="unexpected_exit",
+            title="Vaultime stopped unexpectedly",
+            body="Vaultime exited with an error or signal. Open the QAM panel for details.",
+            detail=result.detail,
+        )
+
+    @staticmethod
+    def _exit_notification_key(result, source: str) -> tuple:
+        return (result.outcome.value, result.exit_code, result.detail, source)
+
+    def _persisted_stop_suppressed(self) -> bool:
+        """Whether this ready session still has a persisted manual Stop.
+
+        A manual start starts a new run and ends that suppression.  Without
+        this distinction, a persisted Stop from an earlier backend could
+        hide every later crash from the new run.
+        """
+        if self._manual_start_since_stop or self._autostart is None:
+            return False
+        if not self._autostart.can_notify:
+            return False
+        session_id = self._autostart.current_session_id
+        return bool(session_id and self._state.is_suppressed(session_id))
+
+    def _clear_pending_exit(self) -> None:
+        self._pending_exit = None
+        self._pending_exit_source = "manual"
+        self._pending_exit_key = None
+
+    def _buffer_pending_exit(self, result) -> None:
+        """Retain one adopted-unit exit until session attribution is ready."""
+        key = self._exit_notification_key(result, self._start_source)
+        if key == self._pending_exit_key:
+            return
+        self._pending_exit = result
+        self._pending_exit_source = self._start_source
+        self._pending_exit_key = key
+
+    def _flush_pending_exit(self) -> None:
+        """Deliver a buffered adopted-unit exit once it can be attributed."""
+        if (
+            self._pending_exit is None
+            or self._autostart is None
+            or not self._autostart.can_notify
+            or self._stop_in_progress
+            or self._expected_stop
+        ):
+            return
+        if self._persisted_stop_suppressed():
+            self._clear_pending_exit()
+            return
+        result = self._pending_exit
+        source = self._pending_exit_source
+        self._clear_pending_exit()
+        self._process_unit_exit(result, source)
+
+    def _process_unit_exit(self, result, source: str) -> None:
+        """Apply the normal notification policy to an attributable exit."""
+        outcome = result.outcome
+        if (
+            source == "autostart"
+            and outcome is StartOutcome.RETRY_SOON
+            and self._autostart.defer_retry()
+        ):
+            # The coordinator will retry once.  Do not notify for the first
+            # transient exit; a repeated exit 15 reaches the normal path below.
+            return
+        is_startup_refusal = outcome in (
+            StartOutcome.PREFLIGHT_BLOCKED,
+            StartOutcome.LAUNCH_JSON_NOT_OK,
+            StartOutcome.REFUSED_NO_DATA_FOLDER,
+            StartOutcome.REFUSED_DB_RESTORE,
+            StartOutcome.REFUSED_NO_SESSION_BUS,
+            StartOutcome.REFUSED_WRONG_DISPLAY,
+            StartOutcome.RETRY_SOON,
+        )
+        if source == "autostart" and (
+            is_startup_refusal
+            or (outcome is StartOutcome.START_ERROR)
+        ):
+            notification_key = self._exit_notification_key(result, source)
+            if notification_key != self._last_exit_notification:
+                self._last_exit_notification = notification_key
+                self._on_autostart_failure(_result_to_dict(result))
+            return
+        if outcome in (StartOutcome.FAILED, StartOutcome.UNKNOWN_EXIT, StartOutcome.START_ERROR):
+            notification_key = self._exit_notification_key(result, source)
+            if notification_key != self._last_exit_notification:
+                self._last_exit_notification = notification_key
+                self._on_unexpected_exit(result)
+
     def on_unit_exit(self, result) -> None:
-        """The supervisor's on_exit: the awaited unit task ended (a
-        start-spawned unit or an adopted orphan). Public so an INJECTED
-        supervisor can be wired onto it too; the hub wires it itself when
-        it builds the default supervisor."""
+        """Relay a unit exit and notify only for actionable abnormal outcomes.
+
+        Exit code 0 is Vaultime's documented normal-end result (including a
+        signal or gamescope ending), and exit 13 means another healthy tracker
+        is already counting.  Neither is called a crash.  Status-socket
+        failures are deliberately not consulted here.
+
+        A successful manual Stop keeps its expected-exit guard until this
+        callback observes the unit ending.  An adopted-unit abnormal exit
+        arriving before the first ready session is buffered instead of being
+        silently discarded; the autostart refresh hook flushes it later.
+        """
         self._emit_state_changed()
+        if self._stop_in_progress:
+            # The exit belongs to the stop in flight.  Remember it so a
+            # successful stop does not also leave a stale guard behind.
+            self._stop_exit_observed = True
+            return
+        if self._expected_stop:
+            # systemctl may have returned before the unit's wait callback.
+            # Consume the matching exit, including a normal exit 0, silently.
+            self._expected_stop = False
+            self._clear_pending_exit()
+            return
+        if self._persisted_stop_suppressed():
+            # This also covers a late exit after a backend restart, where the
+            # in-memory expected-stop guard no longer exists.
+            self._clear_pending_exit()
+            return
+        if self._autostart is None:
+            return
+        if not self._autostart.can_notify:
+            if (
+                bool(getattr(self._supervisor, "adopted", False))
+                and result.outcome
+                in (StartOutcome.FAILED, StartOutcome.UNKNOWN_EXIT, StartOutcome.START_ERROR)
+            ):
+                self._buffer_pending_exit(result)
+            return
+        self._flush_pending_exit()
+        self._process_unit_exit(result, self._start_source)
 
     def _reconcile_unit(self) -> None:
         """Safety net, run on every poller tick: if the unit slice
@@ -403,15 +657,34 @@ class StateHub:
     # -- the callable bodies (NEVER raise: the RPC must not die) --------------
 
     async def call_start(self) -> dict:
-        """Body of ``vaultime_start``. Awaits ``supervisor.start()``,
-        captures any preflight run into the snapshot (preflight rides
-        inside the SNAPSHOT, not the return), refreshes + fires
-        state_changed, returns the SupervisorResult as a plain dict.
-        Never raises: a crash returns the internal_error dict."""
+        """Body of ``vaultime_start`` for a manual QAM start."""
+        return await self._call_start("manual")
+
+    async def _call_start_autostart(self) -> dict:
+        """Internal start used by the autostart coordinator."""
+        return await self._call_start("autostart")
+
+    async def _call_start(self, source: str) -> dict:
+        """Start through the supervisor, retaining the source for exit handling."""
+        if source == "manual":
+            # A new manual run is not the unit whose Stop was expected.  Do
+            # not let an old guard suppress this run's later abnormal exit.
+            self._expected_stop = False
+            self._stop_exit_observed = False
+            self._manual_start_since_stop = True
+        previous_source = self._start_source
+        self._start_source = source
         try:
             result = await self._supervisor.start()
         except Exception as exc:  # noqa: BLE001 — the RPC must not die
+            self._start_source = previous_source
             return self._internal_error("start", exc)
+        if result.outcome is StartOutcome.ALREADY_RUNNING:
+            # Another start owns the unit task.  Do not let this caller's
+            # source or deduplication state overwrite that run's metadata.
+            self._start_source = previous_source
+        else:
+            self._last_exit_notification = None
         if result.preflight is not None:
             # The last start()'s preflight run is what the panel renders.
             self._last_preflight = result.preflight
@@ -419,14 +692,109 @@ class StateHub:
         return _result_to_dict(result)
 
     async def call_stop(self) -> dict:
-        """Body of ``vaultime_stop`` — same contract as ``call_start``,
-        via ``supervisor.stop()``. Never raises."""
+        """Stop manually, suppressing this session's autostart after success."""
+        result = None
+        error = None
+        suppression_error = None
+        stop_succeeded = False
+        previous_expected_stop = self._expected_stop
+        self._stop_exit_observed = False
         try:
+            # Keep the guard set through the autostart lock and suppression
+            # write: an exit can arrive during any of those awaits.
+            self._stop_in_progress = True
+            if self._autostart is not None:
+                await self._autostart.pause()
             result = await self._supervisor.stop()
+            stop_succeeded = result.outcome in (
+                StartOutcome.STOPPED,
+                StartOutcome.NOT_RUNNING,
+            )
         except Exception as exc:  # noqa: BLE001 — the RPC must not die
-            return self._internal_error("stop", exc)
+            error = exc
+        finally:
+            if stop_succeeded:
+                self._manual_start_since_stop = False
+                # systemctl can return before the unit's wait callback.  Keep
+                # the expected-stop guard until that callback is observed.
+                self._expected_stop = not self._stop_exit_observed
+            else:
+                # A failed Stop must not create a new suppression.  Preserve
+                # an older still-pending Stop unless its exit just arrived.
+                self._expected_stop = (
+                    previous_expected_stop and not self._stop_exit_observed
+                )
+            try:
+                if self._autostart is not None:
+                    try:
+                        if stop_succeeded:
+                            try:
+                                await self._autostart.suppress_current()
+                            except Exception as exc:  # noqa: BLE001 — stop already succeeded
+                                suppression_error = str(exc)
+                                if self._logger is not None:
+                                    self._logger.warning(
+                                        "vaultime hub: could not persist Stop suppression: %s",
+                                        exc,
+                                    )
+                    finally:
+                        self._autostart.resume()
+            finally:
+                if self._stop_exit_observed:
+                    self._expected_stop = False
+                self._stop_in_progress = False
+        if error is not None:
+            payload = self._internal_error("stop", error)
+        else:
+            payload = _result_to_dict(result)
+        if suppression_error is not None:
+            payload["suppression_error"] = suppression_error
+            payload["detail"] = f"{payload.get('detail', '')} — warning: {suppression_error}"
         self._emit_state_changed()
-        return _result_to_dict(result)
+        return payload
+
+    async def call_set_autostart(self, enabled: bool) -> dict:
+        """Persist the plugin's own autostart preference."""
+        if not isinstance(enabled, bool):
+            return {"ok": False, "detail": "autostart must be a boolean"}
+        try:
+            if not self._state.set_autostart(enabled):
+                detail = self._state.error or "could not persist the autostart setting"
+                return {"ok": False, "detail": detail}
+            if self._autostart is not None:
+                await self._autostart.setting_changed(enabled)
+        except Exception as exc:  # noqa: BLE001 — RPC must not die
+            if self._logger is not None:
+                self._logger.warning("vaultime hub: set_autostart failed: %s", exc)
+            return {"ok": False, "detail": f"could not save autostart: {exc}"}
+        self._emit_state_changed()
+        return {"ok": True, "autostart": enabled}
+
+    async def call_get_notifications(self) -> list[dict]:
+        """Return notifications not yet acknowledged by the Steam frontend."""
+        try:
+            return self._state.notifications()
+        except Exception as exc:  # noqa: BLE001 — RPC must not die
+            if self._logger is not None:
+                self._logger.warning("vaultime hub: get_notifications failed: %s", exc)
+            return []
+
+    async def call_ack_notification(self, notification_id: str) -> dict:
+        """Acknowledge one toast after the frontend has displayed it."""
+        if not isinstance(notification_id, str) or not notification_id:
+            return {"ok": False, "detail": "notification id must be a non-empty string"}
+        try:
+            acknowledged = self._state.ack_notification(notification_id)
+            if acknowledged:
+                return {"ok": True}
+            error = self._state.error
+            if error:
+                return {"ok": False, "detail": f"could not acknowledge notification: {error}"}
+            return {"ok": False, "detail": "notification not found"}
+        except Exception as exc:  # noqa: BLE001 — RPC must not die
+            if self._logger is not None:
+                self._logger.warning("vaultime hub: ack_notification failed: %s", exc)
+            return {"ok": False, "detail": f"could not acknowledge notification: {exc}"}
 
     async def call_get_state(self) -> dict:
         """Body of ``vaultime_get_state``: the whole snapshot. Never

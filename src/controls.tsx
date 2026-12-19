@@ -24,9 +24,10 @@ import {
   Focusable,
   PanelSection,
   PanelSectionRow,
+  ToggleField,
 } from "@decky/ui";
 
-import { callStart, callStop } from "./backend";
+import { callSetAutostart, callStart, callStop } from "./backend";
 import {
   preflightLines,
   setupChecklist,
@@ -61,6 +62,7 @@ function VaultimeControls({ snapshot, onChanged }: VaultimeControlsProps) {
   // Keep the RPC's own outcome: spawn failures and hub internal errors
   // may not be present in unit.last_exit in the next snapshot.
   const [callResult, setCallResult] = useState<SupervisorCallResult | null>(null);
+  const [settingError, setSettingError] = useState<string | null>(null);
 
   // The internal_error shape ({"detail": ...} — state_hub.call_get_state's
   // never-raise fallback) carries NO slices at all: one calm line, and
@@ -111,6 +113,30 @@ function VaultimeControls({ snapshot, onChanged }: VaultimeControlsProps) {
       });
   };
 
+  const updateAutostart = (checked: boolean) => {
+    if (busyRef.current) {
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    setCallResult(null);
+    setSettingError(null);
+    callSetAutostart(checked)
+      .then((result) => {
+        if (!result.ok) {
+          setSettingError(result.detail ?? "Could not save the autostart setting.");
+        }
+        onChanged();
+      })
+      .catch(() => {
+        setSettingError("Could not save the autostart setting.");
+      })
+      .finally(() => {
+        busyRef.current = false;
+        setBusy(false);
+      });
+  };
+
   const unit = snapshot.unit;
   const setup = snapshot.setup;
 
@@ -138,6 +164,15 @@ function VaultimeControls({ snapshot, onChanged }: VaultimeControlsProps) {
   return (
     <>
       <PanelSection>
+        <PanelSectionRow>
+          <div>
+            Vaultime tracking{" "}
+            <span style={{ color: trackingRunning ? RUNNING_COLOR : STOPPED_COLOR }}>
+              {trackingRunning ? "running" : "stopped"}
+            </span>
+          </div>
+        </PanelSectionRow>
+
         <PanelSectionRow>
           {/* Keep the native Decky button treatment, but make the gamepad
               navigation explicitly horizontal so Right/Left moves between
@@ -173,15 +208,6 @@ function VaultimeControls({ snapshot, onChanged }: VaultimeControlsProps) {
           </Focusable>
         </PanelSectionRow>
 
-        <PanelSectionRow>
-          <div>
-            Vaultime tracking{" "}
-            <span style={{ color: trackingRunning ? RUNNING_COLOR : STOPPED_COLOR }}>
-              {trackingRunning ? "running" : "stopped"}
-            </span>
-          </div>
-        </PanelSectionRow>
-
         {startReasonDetail !== null && (
           <PanelSectionRow>
             <div style={{ color: MUTED_COLOR }}>{startReasonDetail}</div>
@@ -197,6 +223,21 @@ function VaultimeControls({ snapshot, onChanged }: VaultimeControlsProps) {
             <div style={{ color: MUTED_COLOR }}>
               Tracking a Vaultime that was already running.
             </div>
+          </PanelSectionRow>
+        )}
+
+        <PanelSectionRow>
+          <ToggleField
+            label="Autostart on Game Mode"
+            checked={snapshot.settings?.autostart === true}
+            disabled={busy}
+            onChange={updateAutostart}
+          />
+        </PanelSectionRow>
+
+        {settingError !== null && (
+          <PanelSectionRow>
+            <div style={{ color: WARNING_COLOR }}>{settingError}</div>
           </PanelSectionRow>
         )}
 
