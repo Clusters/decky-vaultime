@@ -6,7 +6,7 @@
   "scripts": {
     "build": "rollup -c",
     "watch": "rollup -c -w",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "for test in dev/test_*.py dev/mock_smoke.py; do python3 \"$test\" || exit 1; done && node dev/test_format.mjs && node dev/test_faults.mjs"
   },
   "repository": {
     "type": "git",

@@ -10,17 +10,20 @@ on:
     tags:
       - "v*"
 
-permissions:
-  contents: write
-
 jobs:
   build:
     runs-on: ubuntu-latest
+    # No write permission here: building/testing/packaging needs none.
+    # Only the publish job below gets contents: write.
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "20"
 
@@ -30,19 +33,15 @@ jobs:
       - name: Build frontend
         run: corepack pnpm@9.15.9 build
 
-      - name: Run Python tests
-        run: |
-          for test in dev/test_*.py dev/mock_smoke.py; do
-            echo "== $test"
-            python3 "$test"
-          done
-
-      - name: Run Node tests
-        run: |
-          node dev/test_format.mjs
-          node dev/test_faults.mjs
+      - name: Run tests
+        # One definition, shared with local `pnpm test` (package.json).
+        run: corepack pnpm@9.15.9 test
 
       - name: Check version consistency
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           package_version=$(python3 -c "import json; print(json.load(open('package.json'))['version'])")
           plugin_version=$(python3 -c "import json; print(json.load(open('plugin.json'))['version'])")
@@ -50,37 +49,54 @@ jobs:
             echo "::error::package.json version ($package_version) != plugin.json version ($plugin_version)"
             exit 1
           fi
-          if [ "${{ github.ref_type }}" = "tag" ] && [ "v${package_version}" != "${{ github.ref_name }}" ]; then
-            echo "::error::tag ${{ github.ref_name }} != v${package_version}"
+          if [ "$REF_TYPE" = "tag" ] && [ "v${package_version}" != "$REF_NAME" ]; then
+            echo "::error::tag $REF_NAME != v${package_version}"
             exit 1
           fi
           echo "version=$package_version" >> "$GITHUB_ENV"
+          echo "version=$package_version" >> "$GITHUB_OUTPUT"
 
       - name: Package plugin
         run: python3 scripts/package_plugin.py
 
       - name: Verify archive contents
+        # Check every entry from the packaging script's own allowlist,
+        # so this list can never drift from what package_plugin.py ships.
         run: |
           archive="out/decky-vaultime-${version}.zip"
-          unzip -l "$archive"
-          for entry in \
-            decky-vaultime/plugin.json \
-            decky-vaultime/package.json \
-            decky-vaultime/main.py \
-            decky-vaultime/dist/index.js \
-            decky-vaultime/assets/icon.png \
-            decky-vaultime/LICENSE; do
-            unzip -l "$archive" | grep -q " $entry" || { echo "::error::missing $entry in $archive"; exit 1; }
-          done
+          python3 - <<'PY'
+          import importlib.util, zipfile, os
+          spec = importlib.util.spec_from_file_location("pkg", "scripts/package_plugin.py")
+          mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+          archive = os.environ["GITHUB_WORKSPACE"] + "/out/decky-vaultime-" + os.environ["version"] + ".zip"
+          with zipfile.ZipFile(archive) as z:
+              names = set(z.namelist())
+          missing = [f"decky-vaultime/{f}" for f in mod.FILES if f"decky-vaultime/{f}" not in names]
+          if missing:
+              raise SystemExit("missing from archive: " + ", ".join(missing))
+          print(f"archive OK: all {len(mod.FILES)} allowlisted files present")
+          PY
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: decky-vaultime-${{ env.version }}
           path: out/decky-vaultime-${{ env.version }}.zip
 
-      - name: Publish GitHub Release
-        if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v2
+  publish:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Download built artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          files: out/decky-vaultime-${{ env.version }}.zip
+          name: decky-vaultime-${{ needs.build.outputs.version }}
+          path: out
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: out/decky-vaultime-*.zip

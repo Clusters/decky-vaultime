@@ -28,6 +28,10 @@ The QAM (Quick-Access-Menu) panel shows the tracker state, running games, and pl
 
 If an automatic start fails or Vaultime exits abnormally, the plugin shows a Decky/Steam notification even when the QAM is closed. If another tracker is still quitting, the plugin makes one delayed retry before reporting a repeated failure. Normal stops, Desktop Mode switches, and Vaultime’s “already counting” state do not produce crash notifications. Details remain in `journalctl --user -u vaultime-game-mode`.
 
+### After updating Vaultime
+
+The plugin records a hash of the Vaultime program it starts the first time. If the program changes afterwards — for example after you update or install a new Vaultime in Desktop Mode — starting is paused until you confirm it: the panel shows **“Vaultime (version)”** with a **Confirm — Vaultime (version)** button, and autostart shows an **Action needed** toast instead of starting. Confirming records the new program as expected, and counting resumes. If you did *not* update Vaultime, don’t confirm — check what changed instead.
+
 ![Vaultime QAM panel showing tracking state, game tracking, playtime, and versions](assets/qam-screenshot.png)
 
 If `key_waits` is shown, play is counted but sharing waits for the Desktop Mode keyring to settle. Vaultime’s settings and detection UI remain in Desktop Mode.
@@ -43,6 +47,7 @@ A game streamed to the Deck has no local process there, so **the Deck counts not
   journalctl --user -u vaultime-game-mode
   ```
 - An autostart failure toast means Vaultime did not start during that Game Mode session. Check the setup checklist and the journal above; enabling autostart does not bypass Vaultime’s Desktop Mode setup requirement.
+- An **“Action needed — Vaultime was updated”** toast (or the panel’s Vaultime banner) means the Vaultime program changed since it was last confirmed. Confirm it in the panel only if you updated or installed Vaultime in Desktop Mode; otherwise investigate what changed.
 - A stale `game-mode.sock` file can remain after the tracker exits. It is harmless; the client retries the connection. Socket timeouts alone are not treated as crashes.
 - A disk-space warning does not block starting the tracker. It means Vaultime may run from its mount with weaker quit guarantees.
 - A newly installed game may not be counted in Game Mode until Vaultime’s library picks it up. Game Mode does not rescan the library on install (verified with a fresh install: the game stayed uncounted after a tracker restart). Open Vaultime in **Desktop Mode** and add the game or enable auto-add, as in Setup step 3.
