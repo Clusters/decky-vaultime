@@ -45,6 +45,7 @@ A game streamed to the Deck has no local process there, so **the Deck counts not
 - An autostart failure toast means Vaultime did not start during that Game Mode session. Check the setup checklist and the journal above; enabling autostart does not bypass Vaultime’s Desktop Mode setup requirement.
 - A stale `game-mode.sock` file can remain after the tracker exits. It is harmless; the client retries the connection. Socket timeouts alone are not treated as crashes.
 - A disk-space warning does not block starting the tracker. It means Vaultime may run from its mount with weaker quit guarantees.
+- A newly installed game may not be counted in Game Mode until Vaultime’s library picks it up. Game Mode does not rescan the library on install (verified with a fresh install: the game stayed uncounted after a tracker restart). Open Vaultime in **Desktop Mode** and add the game or enable auto-add, as in Setup step 3.
 - Game Mode and Desktop Mode share Vaultime’s data folder and persistent state. Settings remain in Desktop Mode.
 
 ## Development

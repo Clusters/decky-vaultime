@@ -20,7 +20,7 @@ import manifest from "@decky/manifest";
 import { getState, onStateChanged, onStatusChanged } from "./backend";
 import VaultimeControls from "./controls";
 import { trackerStatusState } from "./faults";
-import { formatDuration, formatRecent, runningLabel } from "./format";
+import { formatDuration, runningLabel } from "./format";
 import type { StateSnapshot } from "./types";
 
 // @decky/ui offers no alert/warning primitive (checked dist/components:
@@ -209,27 +209,89 @@ function VaultimeStatsPanel() {
             <div>No running game</div>
           </PanelSectionRow>
         ) : (
-          status.running.map((game, index) => (
-            <PanelSectionRow key={index}>
-              <div>
-                <div>{runningLabel(game.title)}</div>
-                <div style={{ color: MUTED_COLOR }}>
-                  {formatDuration(game.runtime_ms)} runtime ·{" "}
-                  {formatDuration(game.active_ms)} active ·{" "}
-                  {formatDuration(game.idle_ms)} idle
+          status.running.map((game, index) => {
+            // Draft v2: stacked active/idle bar, runtime as the whole.
+            // Purely presentational scaling of the reported ms (like
+            // formatDuration) — no new numbers, no aggregation.
+            const activePct =
+              game.runtime_ms > 0
+                ? Math.min(100, (game.active_ms / game.runtime_ms) * 100)
+                : 0;
+            const idlePct =
+              game.runtime_ms > 0
+                ? Math.min(100 - activePct, (game.idle_ms / game.runtime_ms) * 100)
+                : 0;
+            return (
+              <PanelSectionRow key={index}>
+                <div>
+                  <div>{runningLabel(game.title)}</div>
+                  {game.runtime_ms > 0 && (
+                    <div
+                      style={{
+                        display: "flex",
+                        height: 10,
+                        background: "#33373f",
+                        borderRadius: 5,
+                        overflow: "hidden",
+                        margin: "4px 0 2px",
+                      }}
+                    >
+                      <div style={{ width: `${activePct}%`, background: "#3fb68b" }} />
+                      <div style={{ width: `${idlePct}%`, background: "#5b6470" }} />
+                    </div>
+                  )}
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      color: MUTED_COLOR,
+                    }}
+                  >
+                    <span>{formatDuration(game.runtime_ms)} runtime</span>
+                    <span>
+                      {formatDuration(game.active_ms)} active ·{" "}
+                      {formatDuration(game.idle_ms)} idle
+                    </span>
+                  </div>
                 </div>
-              </div>
-            </PanelSectionRow>
-          ))
+              </PanelSectionRow>
+            );
+          })
         )}
       </PanelSection>
 
       <PanelSection title="Playtime">
+        {/* Draft v2: text only, in the Game Tracking row style (label
+            left, muted value right). No bars: with no scale reference a
+            bar would imply a comparison that does not exist. */}
         <PanelSectionRow>
-          <div>Today: {formatDuration(status.played_today_ms)}</div>
+          <div
+            style={{ display: "flex", justifyContent: "space-between" }}
+          >
+            <span>Today</span>
+            <span style={{ color: MUTED_COLOR }}>
+              {formatDuration(status.played_today_ms)}
+            </span>
+          </div>
         </PanelSectionRow>
         <PanelSectionRow>
-          <div>{formatRecent(status.played_recent_ms, status.recent_days)}</div>
+          <div
+            style={{ display: "flex", justifyContent: "space-between" }}
+          >
+            <span>
+              Last {status.recent_days}{" "}
+              {status.recent_days === 1 ? "day" : "days"}
+            </span>
+            <span style={{ color: MUTED_COLOR }}>
+              {formatDuration(status.played_recent_ms)}
+            </span>
+          </div>
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <div style={{ color: "#7d838c", fontSize: 12 }}>
+            Today is included in the last {status.recent_days}{" "}
+            {status.recent_days === 1 ? "day" : "days"}.
+          </div>
         </PanelSectionRow>
         {status.key_waits && (
           <PanelSectionRow>
