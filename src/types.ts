@@ -58,6 +58,10 @@ export interface SetupSlice {
   state: SetupState;
   version: string | null;
   path: string | null;
+  /** launchpin state: null = unknown/no pinning, "unpinned" = first
+   * trust not yet recorded, "match", "changed" = binary differs from
+   * the pin and needs user confirmation before starting. */
+  pin: "unpinned" | "match" | "changed" | null;
 }
 
 /** One unit exit, as state_hub._unit_slice relays it: ``outcome`` is a
@@ -128,6 +132,10 @@ export interface LoadSlice {
 export interface SettingsSlice {
   /** Plugin-owned autostart preference; not a Vaultime setting. */
   autostart: boolean;
+  /** True when a state file could not be read; mutations are refused. */
+  state_read_only: boolean;
+  /** Persistence/read error detail, or null when the store is healthy. */
+  state_error: string | null;
 }
 
 export interface VaultimeNotification {
@@ -136,6 +144,8 @@ export interface VaultimeNotification {
   title: string;
   body: string;
   detail: string;
+  /** Requires a user action in the QAM (rendered in red). */
+  action_needed?: boolean;
   created_at: number;
 }
 

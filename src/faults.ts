@@ -43,6 +43,8 @@ const HUMAN_MESSAGES: Record<string, string> = {
   start_error: "The tracker could not be started.",
   stop_error: "The tracker could not be stopped.",
   unknown_exit: "The tracker ended with an unreadable status.",
+  pin_changed:
+    "The Vaultime binary named by launch.json changed — confirm it in the panel before starting.",
   internal_error: "Vaultime could not complete the request.",
 };
 

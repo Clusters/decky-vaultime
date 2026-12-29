@@ -31,7 +31,14 @@ export function registerNotifications(): () => void {
     shown.add(notification.id);
     try {
       showToast({
-        title: notification.title || "Vaultime",
+        title: notification.action_needed ? (
+          <>
+            <span style={{ color: "#e5484d", fontWeight: 700 }}>Action needed — </span>
+            {notification.title || "Vaultime"}
+          </>
+        ) : (
+          notification.title || "Vaultime"
+        ),
         body: notification.body || "Vaultime needs your attention.",
         subtext: notification.detail || undefined,
         icon: <FaExclamationTriangle />,

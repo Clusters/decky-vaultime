@@ -235,6 +235,19 @@ function VaultimeControls({ snapshot, onChanged }: VaultimeControlsProps) {
           />
         </PanelSectionRow>
 
+        {(snapshot.settings?.state_read_only === true ||
+          snapshot.settings?.state_error) && (
+          <PanelSectionRow>
+            <div style={{ color: WARNING_COLOR }}>
+              Plugin settings could not be saved
+              {snapshot.settings?.state_error
+                ? `: ${snapshot.settings.state_error}`
+                : "."}{" "}
+              Fix the state file in Desktop Mode and restart Decky.
+            </div>
+          </PanelSectionRow>
+        )}
+
         {settingError !== null && (
           <PanelSectionRow>
             <div style={{ color: WARNING_COLOR }}>{settingError}</div>

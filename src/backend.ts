@@ -64,6 +64,12 @@ export function callStop(): Promise<SupervisorCallResult> {
   return call<[], SupervisorCallResult>("vaultime_stop");
 }
 
+/** ``vaultime_confirm_launch_pin`` — the user accepts the current
+ * launch.json binary as the new hash pin (after a Vaultime update). */
+export function confirmLaunchPin(): Promise<{ ok: boolean; detail?: string }> {
+  return call<[], { ok: boolean; detail?: string }>("vaultime_confirm_launch_pin");
+}
+
 /** ``vaultime_set_autostart`` — persist the plugin-owned preference. */
 export function callSetAutostart(
   enabled: boolean,

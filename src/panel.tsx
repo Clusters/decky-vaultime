@@ -14,10 +14,10 @@
 // file Piece 12's live-Deck check touches).
 
 import { useCallback, useEffect, useState } from "react";
-import { PanelSection, PanelSectionRow } from "@decky/ui";
+import { DialogButtonPrimary, PanelSection, PanelSectionRow } from "@decky/ui";
 import manifest from "@decky/manifest";
 
-import { getState, onStateChanged, onStatusChanged } from "./backend";
+import { confirmLaunchPin, getState, onStateChanged, onStatusChanged } from "./backend";
 import VaultimeControls from "./controls";
 import { trackerStatusState } from "./faults";
 import { formatDuration, runningLabel } from "./format";
@@ -97,6 +97,38 @@ function VaultimeStatsPanel() {
   }, []);
 
   const status = snapshot?.status ?? null;
+  // Changed-binary confirmation: the launch.json binary no longer
+  // matches the hash pin, so starts are refused until the user confirms.
+  const pinBanner =
+    snapshot?.setup?.pin === "changed" ? (
+      <PanelSection title={`Vaultime (${snapshot.setup.version ?? "?"})`}>
+        <PanelSectionRow>
+          <div style={{ color: WARNING_COLOR }}>
+            A new version of Vaultime was found. If you updated or
+            installed Vaultime in Desktop Mode, confirm it to start
+            counting again.
+          </div>
+        </PanelSectionRow>
+        <PanelSectionRow>
+          {/* Native Decky/Steam primary button (same treatment as Start),
+              tinted amber to match the warning. */}
+          <DialogButtonPrimary
+            style={{
+              width: "100%",
+              background: "#f0ad4e",
+              color: "#171a21",
+              fontWeight: 700,
+            }}
+            onClick={async () => {
+              const res = await confirmLaunchPin().catch(() => ({ ok: false }));
+              if (res.ok) getState().then(setSnapshot).catch(() => {});
+            }}
+          >
+            {`Confirm — Vaultime ${snapshot.setup.version ?? "?"}`}
+          </DialogButtonPrimary>
+        </PanelSectionRow>
+      </PanelSection>
+    ) : null;
   const versionSection = (
     <PanelSection title="Versions">
       <PanelSectionRow>
@@ -118,12 +150,35 @@ function VaultimeStatsPanel() {
   // (the loading line is the honest state).
   const controls = <VaultimeControls snapshot={snapshot} onChanged={refetch} />;
 
+  // The internal_error shape ({"detail": ...} — call_get_state's
+  // never-raise fallback) carries NO slices: show a calm error, never
+  // the "pending" loading state (controls.tsx guards the same shape).
+  const partial = snapshot as Partial<StateSnapshot> | null;
+  if (
+    partial !== null &&
+    (partial.unit === undefined || partial.setup === undefined)
+  ) {
+    return (
+      <>
+        {controls}
+        <PanelSection title="Status">
+          <PanelSectionRow>
+            <div style={{ color: MUTED_COLOR }}>Backend error.</div>
+          </PanelSectionRow>
+        </PanelSection>
+        {versionSection}
+      </>
+    );
+  }
+
+
   // Before the first answer: a calm loading line (or the failure line —
   // both honest, neither a placeholder number).
   if (snapshot === null) {
     return (
       <>
         {controls}
+        {pinBanner}
         <PanelSection title="Status">
           <PanelSectionRow>
             <div>
@@ -179,6 +234,7 @@ function VaultimeStatsPanel() {
     return (
       <>
         {controls}
+        {pinBanner}
         <PanelSection title="Status">
           <PanelSectionRow>
             <div>
@@ -203,6 +259,7 @@ function VaultimeStatsPanel() {
   return (
     <>
       {controls}
+      {pinBanner}
       <PanelSection title="Game tracking">
         {status.running.length === 0 ? (
           <PanelSectionRow>
