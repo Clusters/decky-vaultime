@@ -60,7 +60,8 @@ Snapshot schema (``get_state()``; every value JSON-serializable — enums
                    — or None when no start ran preflight yet
      "load":       {"action", "detail"} from on_load — or None before
                    it ran
-     "settings":   {"autostart": bool} — plugin-owned, not Vaultime config
+     "settings":   {"autostart": bool, "state_read_only": bool,
+                    "state_error": str | None} — plugin-owned, not Vaultime config
      "advice":     retry_advice(last_exit) — "" when no advice applies}
 
 Unload decision (documented, deliberate): ``stop_tasks()`` stops the
@@ -116,6 +117,7 @@ CALLABLE_STOP = "vaultime_stop"
 CALLABLE_SET_AUTOSTART = "vaultime_set_autostart"
 CALLABLE_GET_NOTIFICATIONS = "vaultime_get_notifications"
 CALLABLE_ACK_NOTIFICATION = "vaultime_ack_notification"
+CALLABLE_CONFIRM_LAUNCH_PIN = "vaultime_confirm_launch_pin"
 
 # Internal-error outcome for the callables: a crash inside a callable
 # returns this instead of raising — the RPC must never die.
@@ -224,8 +226,10 @@ class StateHub:
         session_probe: GameModeSessionProbe | None = None,
         autostart_interval_s: float = 2.0,
         logger: logging.Logger | None = None,
+        launch_pin=None,
     ) -> None:
         self._logger = logger
+        self._launch_pin = launch_pin  # optional LaunchPin.PinStore
         self._emit = emit
         self._state = state_store if state_store is not None else PluginStateStore(logger=logger)
         self._autostart = None
@@ -256,7 +260,11 @@ class StateHub:
         if supervisor is None:
             # Default: the real supervisor, with the exit callback wired.
             supervisor = GameModeSupervisor(
-                home=str(home), uid=uid, logger=logger, on_exit=self.on_unit_exit
+                home=str(home),
+                uid=uid,
+                logger=logger,
+                on_exit=self.on_unit_exit,
+                launch_pin=self._launch_pin,
             )
         self._supervisor = supervisor
 
@@ -355,20 +363,35 @@ class StateHub:
         }
 
     def _settings_slice(self) -> dict:
-        """Plugin-owned preferences; never Vaultime's own configuration."""
-        return {"autostart": bool(self._state.autostart)}
+        """Plugin-owned preferences; never Vaultime's own configuration.
+
+        ``state_read_only``/``state_error`` mirror the store so the QAM can
+        surface a persistence failure instead of silently dropping toggles.
+        """
+        return {
+            "autostart": bool(self._state.autostart),
+            "state_read_only": bool(self._state.read_only),
+            "state_error": self._state.error,
+        }
 
     def _setup_slice(self) -> dict:
         """launch.json state; None-safe before the watcher's first tick
         (state None = not read yet, distinct from "missing")."""
         read = self._watcher.last_read
         if read is None:
-            return {"state": None, "version": None, "path": None}
+            return {"state": None, "version": None, "path": None, "pin": None}
         info = read.info
+        pin_state = None
+        if info is not None and self._launch_pin is not None:
+            try:
+                pin_state, _ = self._launch_pin.check(info.path, info.version)
+            except Exception:  # noqa: BLE001 — a pin check must not break the snapshot
+                pin_state = None
         return {
             "state": read.state.value,
             "version": info.version if info is not None else None,
             "path": info.path if info is not None else None,
+            "pin": pin_state,
         }
 
     def _unit_slice(self) -> dict:
@@ -478,7 +501,15 @@ class StateHub:
         the baseline and fires nothing)."""
         self._emit_state_changed()
 
-    def _notify(self, *, kind: str, title: str, body: str, detail: str = "") -> None:
+    def _notify(
+        self,
+        *,
+        kind: str,
+        title: str,
+        body: str,
+        detail: str = "",
+        action_needed: bool = False,
+    ) -> None:
         """Persist a notification and emit it when a frontend is listening.
 
         The outbox entry remains even when the emitter is absent or the
@@ -486,7 +517,7 @@ class StateHub:
         displaying the toast.
         """
         item = self._state.add_notification(
-            kind=kind, title=title, body=body, detail=detail
+            kind=kind, title=title, body=body, detail=detail, action_needed=action_needed
         )
         if item is None:
             if self._logger is not None:
@@ -498,7 +529,18 @@ class StateHub:
         self._emit_event(EVENT_NOTIFICATION, item)
 
     def _on_autostart_failure(self, result: dict) -> None:
-        """Report a failed automatic start with Vaultime's own reason."""
+        """Report a failed automatic start. A changed-binary pin is a
+        user action, not a Vaultime failure: say so plainly and point
+        at the confirmation, never at launch.json internals."""
+        if result.get("outcome") == "pin_changed":
+            self._notify(
+                kind="autostart_failed",
+                title="Vaultime was updated",
+                body="A new version of Vaultime was found. Confirm it in the "
+                "QAM panel to start counting again.",
+                action_needed=True,
+            )
+            return
         detail = str(result.get("detail") or "")
         self._notify(
             kind="autostart_failed",
@@ -655,6 +697,22 @@ class StateHub:
             self._emit_state_changed()
 
     # -- the callable bodies (NEVER raise: the RPC must not die) --------------
+
+    async def call_confirm_launch_pin(self) -> dict:
+        """Body of ``vaultime_confirm_launch_pin``: the user saw the
+        changed-binary warning in the QAM and accepts the current
+        ``launch.json`` binary as the new pin. Never raises."""
+        try:
+            read = self._watcher.last_read
+            if read is None or read.info is None:
+                return {"ok": False, "detail": "no launch.json binary to pin yet"}
+            if self._launch_pin is None:
+                return {"ok": False, "detail": "launch pinning is not enabled"}
+            if self._launch_pin.pin_now(read.info.path, read.info.version):
+                return {"ok": True, "detail": "new Vaultime binary confirmed"}
+            return {"ok": False, "detail": "could not pin the current binary"}
+        except Exception as exc:  # noqa: BLE001 — never raise out of a callable
+            return {"ok": False, "detail": f"internal_error: {exc}"}
 
     async def call_start(self) -> dict:
         """Body of ``vaultime_start`` for a manual QAM start."""

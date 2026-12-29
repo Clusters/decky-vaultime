@@ -80,6 +80,13 @@ DEFAULT_TIMEOUT_S = 5.0
 # How much of a bad raw answer goes into a StatusResult detail.
 _RAW_PREVIEW_LIMIT = 120
 
+# Cap on one answer line from the status socket. The status payload is
+# small (a handful of running games with title + elapsed) — the largest
+# fixture is ~260 bytes — so 64 KiB is ~250x headroom. Raise this only
+# if the protocol ever gains bulky fields (e.g. cover images); an
+# over-limit line fails closed as BAD_DATA, never parsed truncated.
+MAX_RESPONSE_LINE_BYTES = 65536
+
 
 @dataclasses.dataclass(frozen=True)
 class GameStatus:
@@ -295,7 +302,30 @@ async def request_status(
         )
 
     try:
-        line = await asyncio.wait_for(reader.readline(), timeout=timeout_s)
+        # Chunked read with an explicit cap: StreamReader.readuntil()
+        # has no limit parameter on Python 3.12 (SteamOS), so enforce
+        # the cap here. An unbounded line from a same-user peer must
+        # not grow memory: fail closed, never parse a truncated prefix.
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = await asyncio.wait_for(reader.read(1024), timeout=timeout_s)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_RESPONSE_LINE_BYTES:
+                return _logged(
+                    logger,
+                    StatusResult(
+                        StatusOutcome.BAD_DATA,
+                        detail=f"answer line exceeded {MAX_RESPONSE_LINE_BYTES} bytes",
+                    ),
+                    "warning",
+                )
+            chunks.append(chunk)
+            if chunk.endswith(b"\n"):
+                break
+        line = b"".join(chunks)
     except asyncio.TimeoutError:
         return _logged(
             logger,

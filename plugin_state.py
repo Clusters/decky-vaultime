@@ -129,8 +129,21 @@ def _write_json(path: str | None, value: dict, logger: logging.Logger | None) ->
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(value, fh, indent=2, sort_keys=True)
             fh.write("\n")
+            fh.flush()
+            # Durability, not just atomicity: without fsync a power loss
+            # can roll back the rename even though replace succeeded.
+            os.fsync(fh.fileno())
         os.replace(temporary, path)
         temporary = None
+        # Flush the directory entry too, so the rename itself survives.
+        try:
+            dir_fd = os.open(directory, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            pass  # best-effort: the file fsync above is the main guarantee
         succeeded = True
     except (OSError, ValueError, TypeError) as exc:
         if logger is not None:
@@ -203,6 +216,13 @@ class PluginStateStore:
             # allowing writes to the healthy file: a caller cannot know which
             # file a future multi-file transaction might touch.
             self._read_error = "; ".join(errors)
+
+    @property
+    def settings_dir(self) -> str | None:
+        """The directory this store persists under, or None when the
+        store is in-memory only. Other plugin-owned files (e.g. the
+        launch pin) must use this resolution, not re-derive it."""
+        return os.path.dirname(self._settings_path) if self._settings_path else None
 
     @property
     def read_only(self) -> bool:
@@ -304,6 +324,7 @@ class PluginStateStore:
         title: str,
         body: str,
         detail: str = "",
+        action_needed: bool = False,
     ) -> dict | None:
         """Persist and return a notification, or return ``None`` on failure."""
         if not self._begin_mutation():
@@ -314,6 +335,7 @@ class PluginStateStore:
             "title": str(title),
             "body": str(body),
             "detail": str(detail),
+            "action_needed": bool(action_needed),
             "created_at": int(time.time() * 1000),
         }
         previous = copy.deepcopy(self._runtime)

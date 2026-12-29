@@ -204,6 +204,9 @@ class StartOutcome(enum.Enum):
 
     # -- start ------------------------------------------------------------
     STARTED = "started"
+    # The binary named by launch.json changed since it was pinned
+    # (e.g. a Vaultime update): refuse until the user confirms in the QAM.
+    PIN_CHANGED = "pin_changed"
 
     # -- Vaultime exit codes (via systemd-run --wait) ----------------------
     ENDED_OK = "ended_ok"
@@ -562,8 +565,10 @@ class GameModeSupervisor:
         subprocess_runner=None,
         logger: logging.Logger | None = None,
         on_exit=None,
+        launch_pin=None,
     ) -> None:
         self._home = str(home)
+        self._launch_pin = launch_pin  # optional LaunchPin.PinStore
         self._uid = uid
         self._launch_json_home = (
             str(launch_json_home) if launch_json_home is not None else self._home
@@ -653,6 +658,25 @@ class GameModeSupervisor:
                 f"launch.json {read.state.value}: {read.detail}",
             )
 
+        # -- 1b. Launch-binary pin: a changed binary must not start
+        # silently (autostart included) until the user confirms it. ---
+        if self._launch_pin is not None:
+            state, _current = await asyncio.to_thread(
+                self._launch_pin.check, read.info.path, read.info.version
+            )
+            if state == "unpinned":
+                # First trust: pin and proceed.
+                await asyncio.to_thread(
+                    self._launch_pin.pin_now, read.info.path, read.info.version
+                )
+            elif state == "changed":
+                return _result(
+                    StartOutcome.PIN_CHANGED,
+                    "the binary named by launch.json changed since it was "
+                    "pinned — confirm the new Vaultime binary in the QAM "
+                    "before starting",
+                )
+
         # -- 2. FRESH preflight: the gate. WARN/UNKNOWN never block. ------
         base = self._base_env()
         pf = await asyncio.to_thread(
@@ -729,6 +753,8 @@ class GameModeSupervisor:
         # A successfully spawned run supersedes the previous run's exit.
         # Clear stale RETRY_SOON/FAILED guidance before the new task can
         # record its own result; failed gate/spawn attempts leave it intact.
+        # A fresh spawn is by definition not an adopted orphan.
+        self._adopted = False
         self._last_exit = None
         self._task = asyncio.create_task(self._await_unit(proc), name=_UNIT_TASK_NAME)
         result = _result(
@@ -789,10 +815,15 @@ class GameModeSupervisor:
     def _record_exit(self, result: SupervisorResult) -> None:
         """Store the exit result and fire ``on_exit`` (synchronous,
         exception-guarded — a misbehaving callback must not kill the
-        task or the backend)."""
+        task or the backend). Recording an exit ends any adoption: the
+        adopted unit is gone, so ``adopted`` must not stay sticky — but
+        only AFTER notifying: the hub reads ``adopted`` in ``on_exit``
+        to recognise an adopted-unit exit and buffer it for session
+        attribution."""
         self._last_exit = result
         self._log(result)
         self._notify(self._on_exit, result)
+        self._adopted = False
 
     # -- stop --------------------------------------------------------------
 

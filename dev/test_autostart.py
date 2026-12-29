@@ -319,6 +319,23 @@ class AutostartManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(store.is_suppressed("session-a"))
         await harness.manager.stop()
 
+    async def test_suppress_current_failure_is_logged_and_raises(self):
+        import logging
+
+        probe = FakeProbe(ready("session-a"))
+        store = PluginStateStore()
+        harness = ManagerHarness(probe, store)
+        logger = logging.getLogger("test-autostart-suppress-failure")
+        harness.manager._logger = logger
+        await harness.manager.refresh()
+        store.suppress_session = lambda session_id: False
+        store._last_error = "disk full"
+        with self.assertLogs(logger, level="ERROR") as logs:
+            with self.assertRaisesRegex(RuntimeError, "disk full"):
+                await harness.manager.suppress_current()
+        self.assertTrue(any("disk full" in line for line in logs.output))
+        self.assertFalse(store.is_suppressed("session-a"))
+
     async def test_suppress_current_survives_manager_restart(self):
         probe = FakeProbe(ready("session-a"))
         store = PluginStateStore()

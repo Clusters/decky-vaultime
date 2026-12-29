@@ -32,6 +32,15 @@ class PluginStateTests(unittest.TestCase):
             settings_dir=self.settings_dir, runtime_dir=self.runtime_dir
         )
 
+    def test_writes_fsync_file_and_directory(self):
+        # Atomicity alone is not durability: a power loss must not roll
+        # back a write whose replace() already succeeded.
+        store = self.store()
+        with mock.patch.object(plugin_state.os, "fsync") as fsync:
+            self.assertTrue(store.set_autostart(True))
+        # One fsync for the temp file, one for the directory entry.
+        self.assertEqual(fsync.call_count, 2)
+
     def test_default_is_off_and_setting_survives_reopen(self):
         store = self.store()
         self.assertFalse(store.autostart)

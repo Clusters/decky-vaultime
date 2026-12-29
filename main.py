@@ -44,9 +44,11 @@ except ImportError:
     decky = None
 
 from autostart import GameModeSessionProbe  # noqa: E402
+from launchpin import PinStore  # noqa: E402
 from plugin_state import PluginStateStore  # noqa: E402
 from state_hub import (  # noqa: E402 — import order intentional (see above)
     CALLABLE_ACK_NOTIFICATION,
+    CALLABLE_CONFIRM_LAUNCH_PIN,
     CALLABLE_GET_NOTIFICATIONS,
     CALLABLE_GET_STATE,
     CALLABLE_SET_AUTOSTART,
@@ -94,9 +96,12 @@ def _plugin_directory(name: str) -> str | None:
 # callables/snapshot exist, events are logged and dropped.
 
 # Candidate attributes on `decky` for emitting one event (tried in order;
-# the first existing one wins). Live Decky 3.3.1: 'emit' is the one that
-# exists (an async function); the others are kept, harmless.
-_EMIT_CANDIDATES = ("emit_event", "send_event", "emit")
+# the first existing one wins). Verified against Decky Loader 3.3.1 and
+# 4.0.0 source (backend/decky_loader/plugin/imports/decky.py): only an
+# async `emit` exists — no emit_event/send_event. Kept last as harmless
+# fallbacks for a future loader; `emit` first so a future same-named
+# differently-shaped candidate can never shadow the verified one.
+_EMIT_CANDIDATES = ("emit", "emit_event", "send_event")
 
 
 def _first_attr(names):
@@ -174,6 +179,10 @@ class Plugin:
             emit=_hub_emit,
             state_store=state_store,
             session_probe=GameModeSessionProbe(uid=os.getuid()),
+            # Same directory resolution as the state store — re-deriving
+            # it here could silently leave the pin unloaded (banner
+            # never appears, pin gate disabled).
+            launch_pin=PinStore(settings_dir=state_store.settings_dir, logger=logger),
         )
         self._hub = hub
         # Orphan handling FIRST (Piece 7's path): a tracker orphaned by a
@@ -249,6 +258,12 @@ class Plugin:
             return []
         return await self._hub.call_get_notifications()
 
+    async def vaultime_confirm_launch_pin(self) -> dict:
+        """Confirm a changed launch.json binary as the new hash pin."""
+        if self._hub is None:
+            return {"ok": False, "detail": "backend not initialised"}
+        return await self._hub.call_confirm_launch_pin()
+
     async def vaultime_ack_notification(self, notification_id: str) -> dict:
         """Acknowledge a notification after its toast has been displayed."""
         if self._hub is None:
@@ -276,3 +291,4 @@ assert Plugin.vaultime_stop.__name__ == CALLABLE_STOP
 assert Plugin.vaultime_set_autostart.__name__ == CALLABLE_SET_AUTOSTART
 assert Plugin.vaultime_get_notifications.__name__ == CALLABLE_GET_NOTIFICATIONS
 assert Plugin.vaultime_ack_notification.__name__ == CALLABLE_ACK_NOTIFICATION
+assert Plugin.vaultime_confirm_launch_pin.__name__ == CALLABLE_CONFIRM_LAUNCH_PIN

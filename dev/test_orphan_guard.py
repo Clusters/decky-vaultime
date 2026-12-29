@@ -247,6 +247,8 @@ class AdoptTests(OrphanGuardTestBase):
         self.assertIs(sup.last_exit, exits[0])
         self.assertIn(JOURNAL_HINT, sup.last_exit.detail)  # exit-table plumbing
         self.assertFalse(sup.running)
+        # Adoption ends with the unit: the flag must not stay sticky.
+        self.assertFalse(sup.adopted)
 
     async def test_adopt_vanished_status_is_unknown_exit_never_raises(self):
         done = asyncio.Event()
@@ -277,6 +279,7 @@ class AdoptTests(OrphanGuardTestBase):
             "adopted unit ended before status was readable", sup.last_exit.detail
         )
         self.assertFalse(sup.running)
+        self.assertFalse(sup.adopted)  # adoption ends on exit, never sticky
         # The exact watch + status-probe argvs.
         self.assertIn(["systemctl", "--user", "wait", UNIT], runner.argvs())
         self.assertIn(

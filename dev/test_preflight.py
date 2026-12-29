@@ -282,6 +282,18 @@ class GamescopeDisplayTests(PreflightTestBase):
         self.assertIsNone(result.display)
         self.assertFalse(pf.ok)
 
+    def test_malformed_display_fails_with_14(self):
+        # A tampered env file must not smuggle option-like values into
+        # the child's --setenv=DISPLAY=... argv.
+        env = self.all_pass_env()
+        with open(self.scope_path_of(env), "w", encoding="utf-8") as fh:
+            fh.write("DISPLAY=:0 --evil\n")
+        pf = run_preflight(**env)
+        result = pf.get(CheckName.GAMESCOPE_DISPLAY)
+        self.assertIs(result.state, CheckState.FAIL)
+        self.assertEqual(result.predicted_exit, 14)
+        self.assertFalse(pf.ok)
+
     def test_file_without_display_key_fails_with_14(self):
         env = self.all_pass_env()
         with open(self.scope_path_of(env), "w", encoding="utf-8") as fh:

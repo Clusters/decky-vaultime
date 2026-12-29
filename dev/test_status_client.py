@@ -30,6 +30,7 @@ for _p in (HERE, ROOT):
         sys.path.insert(0, _p)
 
 from status_client import (  # noqa: E402
+    MAX_RESPONSE_LINE_BYTES,
     GameStatus,
     StatusOutcome,
     StatusPoller,
@@ -257,6 +258,15 @@ class StatusClientTests(unittest.IsolatedAsyncioTestCase):
             server.close()
             await server.wait_closed()
         self.assertIs(result.outcome, expected_outcome, f"{label}: {result.detail}")
+
+    async def test_oversized_answer_line_fails_closed(self):
+        # A same-user peer streaming an unbounded line must not grow
+        # memory: over MAX_RESPONSE_LINE_BYTES -> BAD_DATA, no parse.
+        await self._one_connection_case(
+            b"x" * (MAX_RESPONSE_LINE_BYTES + 1) + b"\n",
+            StatusOutcome.BAD_DATA,
+            "exceeded",
+        )
 
     async def test_protocol_null(self):
         await self._one_connection_case(

@@ -317,6 +317,25 @@ class NotificationHubTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("disk full", result["suppression_error"])
         self.assertIn("disk full", result["detail"])
 
+    async def test_settings_slice_exposes_read_only_and_error(self):
+        self.assertEqual(
+            self.hub.get_state()["settings"],
+            {"autostart": False, "state_read_only": False, "state_error": None},
+        )
+        settings_dir = os.path.join(self._tmp.name, "settings")
+        os.makedirs(settings_dir)
+        with open(os.path.join(settings_dir, "settings.json"), "w", encoding="utf-8") as fh:
+            fh.write("{corrupt")
+        corrupt = PluginStateStore(settings_dir=settings_dir)
+        hub = StateHub(
+            home=self._tmp.name, uid=UID, supervisor=FakeSupervisor(),
+            emit=self.recorder, state_store=corrupt,
+        )
+        settings = hub.get_state()["settings"]
+        self.assertTrue(settings["state_read_only"])
+        self.assertIn("settings.json", settings["state_error"])
+        await hub.stop_tasks()
+
     async def test_settings_and_notification_rpc_shapes(self):
         result = await self.hub.call_set_autostart(True)
         self.assertEqual(result, {"ok": True, "autostart": True})

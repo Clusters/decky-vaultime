@@ -28,6 +28,7 @@ FILES = (
     "autostart.py",
     "status_client.py",
     "launchjson.py",
+    "launchpin.py",
     "preflight.py",
     "supervisor.py",
     "state_hub.py",

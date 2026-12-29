@@ -109,6 +109,7 @@ import enum
 import fnmatch
 import logging
 import os
+import re
 import shutil
 import socket
 
@@ -371,6 +372,16 @@ def _check_gamescope_display(xdg_runtime_dir: str) -> CheckResult:
             CheckState.FAIL,
             14,
             f"{path} carries no DISPLAY — gamescope's first Xwayland display is unknown",
+        )
+    if not re.fullmatch(r":\d+(?:\.\d+)?", display):
+        # The value is passed verbatim via --setenv; only accept the
+        # X display shape (:0, :0.0, :1) so a tampered env file cannot
+        # smuggle option-like or control characters into the child.
+        return CheckResult(
+            CheckName.GAMESCOPE_DISPLAY,
+            CheckState.FAIL,
+            14,
+            f"{path} carries a malformed DISPLAY {display!r} — expected :<n>[.<n>]",
         )
     return CheckResult(
         CheckName.GAMESCOPE_DISPLAY,
