@@ -26,6 +26,11 @@ jobs:
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "26"
+          # setup-node auto-enables package-manager caching when it sees the
+          # packageManager field in package.json, which needs corepack/pnpm
+          # before they are installed (Node 26 ships no corepack). We do not
+          # use caching; disable the auto-detection.
+          package-manager-cache: false
 
       # Node 26 no longer ships corepack; install the pinned pnpm via npm.
       - name: Install pnpm
