@@ -25,17 +25,21 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "20"
+          node-version: "26"
+
+      # Node 26 no longer ships corepack; install the pinned pnpm via npm.
+      - name: Install pnpm
+        run: npm install -g pnpm@9.15.9
 
       - name: Install dependencies
-        run: corepack pnpm@9.15.9 install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Build frontend
-        run: corepack pnpm@9.15.9 build
+        run: pnpm build
 
       - name: Run tests
         # One definition, shared with local `pnpm test` (package.json).
-        run: corepack pnpm@9.15.9 test
+        run: pnpm test
 
       - name: Check version consistency
         id: version
