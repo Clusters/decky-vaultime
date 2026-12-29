@@ -29,9 +29,15 @@ then uploads the result and appends the commit SHA to the version
 - The version guard in the release workflow (tag == `package.json` ==
   `plugin.json`) is for the release zip only, not for the store.
 - The repo is ready as-is for submission (verified 2026-12-29: clean tree,
-  HEAD `9dffcca`, both version files `0.1.0`, `pnpm-lock.yaml` at
+  HEAD `bc94c0f`, both version files `0.1.0`, `pnpm-lock.yaml` at
   `lockfileVersion: '9.0'`, Python backend only — no `backend/` dir, no
   custom binary).
+- Live-tested on the Deck from the **source tree** (plugin loads, status
+  socket returns real Vaultime 0.9.1 data, reboot clean, pin banner/toast
+  screenshotted), and a **locally built** zip (`pnpm build` +
+  `scripts/package_plugin.py`) was installed and panel-verified the same
+  way. Neither is the CI-built artifact: the release workflow has never
+  been dispatched yet — see open tasks.
 
 ## Decisions taken
 
@@ -58,4 +64,7 @@ then uploads the result and appends the commit SHA to the version
       commit, open the PR with the `plugin_addition` template (AI checkbox
       left unchecked, all Backend answers "No", Preview checkbox removed).
 - [ ] Run the release workflow once (`workflow_dispatch`) and verify the
-      artifact installs on the Deck, before handing it to a tester.
+      **CI-built** artifact installs and runs on the Deck, before handing
+      it to a tester. Source-tree and locally built zip installs are
+      verified; the CI-built zip is not — do not treat the three as
+      equivalent.
