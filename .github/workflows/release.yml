@@ -1,0 +1,86 @@
+name: Release
+
+# Builds a sideloadable zip for testers and other users. The Decky store
+# does not use this: decky-plugin-database CI builds the plugin itself
+# from the submodule. Manual dispatch uploads an artifact only; pushing a
+# v* tag additionally publishes a GitHub Release.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: corepack pnpm@9.15.9 install --frozen-lockfile
+
+      - name: Build frontend
+        run: corepack pnpm@9.15.9 build
+
+      - name: Run Python tests
+        run: |
+          for test in dev/test_*.py dev/mock_smoke.py; do
+            echo "== $test"
+            python3 "$test"
+          done
+
+      - name: Run Node tests
+        run: |
+          node dev/test_format.mjs
+          node dev/test_faults.mjs
+
+      - name: Check version consistency
+        run: |
+          package_version=$(python3 -c "import json; print(json.load(open('package.json'))['version'])")
+          plugin_version=$(python3 -c "import json; print(json.load(open('plugin.json'))['version'])")
+          if [ "$package_version" != "$plugin_version" ]; then
+            echo "::error::package.json version ($package_version) != plugin.json version ($plugin_version)"
+            exit 1
+          fi
+          if [ "${{ github.ref_type }}" = "tag" ] && [ "v${package_version}" != "${{ github.ref_name }}" ]; then
+            echo "::error::tag ${{ github.ref_name }} != v${package_version}"
+            exit 1
+          fi
+          echo "version=$package_version" >> "$GITHUB_ENV"
+
+      - name: Package plugin
+        run: python3 scripts/package_plugin.py
+
+      - name: Verify archive contents
+        run: |
+          archive="out/decky-vaultime-${version}.zip"
+          unzip -l "$archive"
+          for entry in \
+            decky-vaultime/plugin.json \
+            decky-vaultime/package.json \
+            decky-vaultime/main.py \
+            decky-vaultime/dist/index.js \
+            decky-vaultime/assets/icon.png \
+            decky-vaultime/LICENSE; do
+            unzip -l "$archive" | grep -q " $entry" || { echo "::error::missing $entry in $archive"; exit 1; }
+          done
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: decky-vaultime-${{ env.version }}
+          path: out/decky-vaultime-${{ env.version }}.zip
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/decky-vaultime-${{ env.version }}.zip
