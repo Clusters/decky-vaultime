@@ -4,6 +4,8 @@
 
 Vaultime does the counting. This plugin only starts and stops the tracker named by Vaultime’s `launch.json` and displays Vaultime’s status; it does not detect games, write or sign sessions, configure Vaultime, or run with the `root` flag.
 
+![Vaultime QAM panel showing tracking state, game tracking, playtime, and versions](assets/qam-screenshot.png)
+
 ## Requirements
 
 - Steam Deck with SteamOS 3.9.x and Decky Loader.
@@ -31,8 +33,6 @@ If an automatic start fails or Vaultime exits abnormally, the plugin shows a Dec
 ### After updating Vaultime
 
 The plugin records a hash of the Vaultime program it starts the first time. If the program changes afterwards — for example after you update or install a new Vaultime in Desktop Mode — starting is paused until you confirm it: the panel shows **“Vaultime (version)”** with a **Confirm — Vaultime (version)** button, and autostart shows an **Action needed** toast instead of starting. Confirming records the new program as expected, and counting resumes. If you did *not* update Vaultime, don’t confirm — check what changed instead.
-
-![Vaultime QAM panel showing tracking state, game tracking, playtime, and versions](assets/qam-screenshot.png)
 
 If `key_waits` is shown, play is counted but sharing waits for the Desktop Mode keyring to settle. Vaultime’s settings and detection UI remain in Desktop Mode.
 
