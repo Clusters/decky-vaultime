@@ -91,4 +91,10 @@ See [STORE.md](STORE.md) for the draft store listing. Publishing, tagging, and t
 - [Origin discussion #87](https://github.com/vaultime/vaultime/discussions/87)
 - [Source repository](https://github.com/Clusters/decky-vaultime)
 
+## AI Disclosure
+
+This plugin was created with the assistance of small, local, self-hosted AI models,
+running on the maintainer's own hardware. The energy consumed was offset,
+in an ethical effort, by photovoltaic power installed on-site.
+
 License: [GPL-3.0](LICENSE).
