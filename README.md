@@ -34,6 +34,8 @@ If an automatic start fails or Vaultime exits abnormally, the plugin shows a Dec
 
 The plugin records a hash of the Vaultime program it starts the first time. If the program changes afterwards — for example after you update or install a new Vaultime in Desktop Mode — starting is paused until you confirm it: the panel shows **“Vaultime (version)”** with a **Confirm — Vaultime (version)** button, and autostart shows an **Action needed** toast instead of starting. Confirming records the new program as expected, and counting resumes. If you did *not* update Vaultime, don’t confirm — check what changed instead.
 
+![QAM banner prompting to confirm an updated Vaultime](assets/qam-update.png)
+
 If `key_waits` is shown, play is counted but sharing waits for the Desktop Mode keyring to settle. Vaultime’s settings and detection UI remain in Desktop Mode.
 
 ### Remote Play
